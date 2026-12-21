@@ -1,0 +1,2475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roof Bounding Box & Freehand Annotator</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-app: #f8fafc;
+      --bg-surface: #ffffff;
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.14);
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #94a3b8;
+      --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .font-mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* Clean architectural dot-grid backdrop (light mode) */
+    .canvas-grid-bg {
+      background-color: #f1f5f9;
+      background-image:
+        radial-gradient(rgba(15, 23, 42, 0.12) 1px, transparent 1px),
+        linear-gradient(to right, rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+      background-size: 20px 20px, 100px 100px, 100px 100px;
+      background-position: 0 0, 0 0, 0 0;
+    }
+
+    /* Minimalist Light Scrollbar */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(15, 23, 42, 0.14);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(15, 23, 42, 0.28);
+    }
+
+    /* Custom Minimalist Range Slider */
+    input[type="range"].minimal-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 9999px;
+      background: #e2e8f0;
+      outline: none;
+      transition: background 0.15s ease;
+    }
+    input[type="range"].minimal-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 2px solid var(--slider-accent, #0f172a);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.2);
+      cursor: pointer;
+      transition: transform 0.18s var(--spring), box-shadow 0.18s ease, border-color 0.18s ease;
+    }
+    input[type="range"].minimal-slider:hover::-webkit-slider-thumb {
+      transform: scale(1.18);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.24);
+    }
+    input[type="range"].minimal-slider:active::-webkit-slider-thumb {
+      transform: scale(1.06);
+    }
+    input[type="range"].minimal-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 2px solid var(--slider-accent, #0f172a);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.2);
+      cursor: pointer;
+      transition: transform 0.18s var(--spring);
+    }
+
+    /* Entrance & Micro-Animations */
+    @keyframes fadeSlideDown {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes fadeSlideRight {
+      from { opacity: 0; transform: translateX(-14px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes fadeScaleIn {
+      from { opacity: 0; transform: scale(0.95) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    @keyframes menuPopIn {
+      0% { opacity: 0; transform: scale(0.92) translateY(-6px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    @keyframes badgePop {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.26); }
+      100% { transform: scale(1); }
+    }
+    @keyframes floatSoft {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    @keyframes rippleExpand {
+      0% { transform: translate(-50%, -50%) scale(0); opacity: 0.35; }
+      100% { transform: translate(-50%, -50%) scale(2.6); opacity: 0; }
+    }
+    @keyframes shimmerSweep {
+      0% { transform: translateX(-120%) skewX(-18deg); }
+      100% { transform: translateX(220%) skewX(-18deg); }
+    }
+
+    .anim-header {
+      animation: fadeSlideDown 0.45s var(--ease-out-expo) both;
+    }
+    .anim-sidebar {
+      animation: fadeSlideRight 0.5s var(--ease-out-expo) 0.05s both;
+    }
+    .anim-hud {
+      animation: fadeScaleIn 0.45s var(--ease-out-expo) 0.14s both;
+    }
+    .anim-empty {
+      animation: fadeScaleIn 0.45s var(--ease-out-expo) both;
+    }
+    .float-icon {
+      animation: floatSoft 3.2s ease-in-out infinite;
+    }
+    .context-menu-animate {
+      transform-origin: top left;
+      animation: menuPopIn 0.18s var(--ease-out-expo) forwards;
+    }
+    .count-pop {
+      display: inline-block;
+      animation: badgePop 0.28s var(--spring);
+    }
+
+    /* Interactive Button Tactility + Ripple */
+    .btn-interactive {
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.18s var(--spring), background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, color 0.18s ease;
+    }
+    .btn-interactive:not(:disabled):hover {
+      transform: translateY(-1px);
+    }
+    .btn-interactive:not(:disabled):active {
+      transform: scale(0.96);
+    }
+
+    .ripple-circle {
+      position: absolute;
+      border-radius: 9999px;
+      pointer-events: none;
+      background: currentColor;
+      animation: rippleExpand 0.52s var(--ease-out-expo) forwards;
+    }
+
+    /* Export button subtle shine on hover */
+    .btn-shimmer::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 45%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+      transform: translateX(-140%) skewX(-18deg);
+      pointer-events: none;
+    }
+    .btn-shimmer:hover::after {
+      animation: shimmerSweep 0.75s ease forwards;
+    }
+
+    /* Sliding Pill Mode Switcher */
+    #modePillIndicator {
+      transition: transform 0.34s var(--spring), width 0.3s var(--spring), background-color 0.24s ease, box-shadow 0.24s ease;
+    }
+
+    /* Sidebar Section Card Polish */
+    .panel-card {
+      background: #ffffff;
+      border: 1px solid rgba(15, 23, 42, 0.07);
+      border-radius: 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease;
+    }
+    .panel-card:hover {
+      border-color: rgba(15, 23, 42, 0.12);
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.045);
+    }
+    .pencil-card-active {
+      background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%) !important;
+      border-color: rgba(245, 158, 11, 0.45) !important;
+      box-shadow: 0 6px 20px rgba(245, 158, 11, 0.12) !important;
+    }
+
+    /* Swatch Active Ring */
+    .swatch-btn {
+      transition: transform 0.18s var(--spring), box-shadow 0.18s ease;
+    }
+    .swatch-btn:hover {
+      transform: scale(1.15);
+    }
+    .swatch-btn.swatch-active {
+      transform: scale(1.15);
+      box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px #0f172a;
+    }
+
+    /* Minimalist Toggle Switch */
+    .toggle-track {
+      transition: background-color 0.25s ease;
+    }
+    .toggle-thumb {
+      transition: transform 0.28s var(--spring);
+    }
+
+    /* Accordion Guide */
+    .guide-content {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 0.28s var(--ease-out-expo);
+    }
+    .guide-open .guide-content {
+      grid-template-rows: 1fr;
+    }
+    .guide-chevron {
+      transition: transform 0.25s var(--ease-out-expo);
+    }
+    .guide-open .guide-chevron {
+      transform: rotate(180deg);
+    }
+
+    /* Canvas soft elevation */
+    #mainCanvas {
+      transition: filter 0.25s ease;
+    }
+
+    /* Interactive Tour Highlight Cue */
+    .tour-spotlight {
+      box-shadow: 0 0 0 2px #0ea5e9, 0 0 24px rgba(14, 165, 233, 0.25) !important;
+      transition: box-shadow 0.25s ease;
+    }
+    .tour-step-card {
+      transition: transform 0.2s var(--spring), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .tour-step-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(15, 23, 42, 0.16);
+      background-color: #ffffff;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 h-screen w-screen flex flex-col overflow-hidden antialiased">
+
+  <!-- Top Navigation & Global Controls -->
+  <header class="anim-header h-14 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl px-4 flex items-center justify-between shrink-0 z-30">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm shadow-slate-900/15 transition-transform duration-300 hover:rotate-6 hover:scale-105">
+        <i data-lucide="scan" class="w-4 h-4"></i>
+      </div>
+      <div>
+        <h1 class="font-semibold text-[13.5px] leading-tight text-slate-900 flex items-center gap-2 tracking-tight">
+          Roof Annotator
+          <span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200/80">Studio</span>
+        </h1>
+        <p class="text-[11px] text-slate-400 leading-tight mt-0.5">Edge pull, perspective tilt &amp; freehand sketch</p>
+      </div>
+    </div>
+
+    <!-- Center Mode Selector with Sliding Pill Indicator -->
+    <div id="modeBarContainer" class="relative flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 shadow-inner">
+      <div id="modePillIndicator" class="absolute top-1 bottom-1 left-1 rounded-lg bg-slate-900 shadow-sm pointer-events-none z-0"></div>
+
+      <button id="toolSelect" class="relative z-10 flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors duration-200 text-white" title="Select, Move, Resize, Tilt & Edge Pull (V)">
+        <i data-lucide="mouse-pointer-2" class="w-3.5 h-3.5"></i>
+        <span>Panel Tool</span>
+      </button>
+      <button id="toolPencil" class="relative z-10 flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors duration-200 text-slate-600 hover:text-slate-900" title="Freehand Sketch / Draw (P)">
+        <i data-lucide="pencil" class="w-3.5 h-3.5 text-amber-500"></i>
+        <span>Pencil Draw</span>
+      </button>
+      <button id="toolDrawBox" class="relative z-10 flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors duration-200 text-slate-600 hover:text-slate-900" title="Draw New Rectangle (R)">
+        <i data-lucide="square" class="w-3.5 h-3.5"></i>
+        <span>Draw Box</span>
+      </button>
+    </div>
+
+    <!-- Right Header Tools -->
+    <div class="flex items-center gap-2">
+      <!-- Undo / Redo Buttons -->
+      <div class="flex items-center bg-slate-100/80 rounded-xl border border-slate-200/80 p-0.5">
+        <button id="btnUndo" class="btn-interactive p-1.5 hover:bg-white text-slate-600 hover:text-slate-900 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed" title="Undo (Ctrl+Z)">
+          <i data-lucide="undo" class="w-3.5 h-3.5"></i>
+        </button>
+        <button id="btnRedo" class="btn-interactive p-1.5 hover:bg-white text-slate-600 hover:text-slate-900 rounded-lg disabled:opacity-30 disabled:cursor-not-allowed" title="Redo (Ctrl+Y)">
+          <i data-lucide="redo" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+
+      <label for="imageFileInput" class="btn-interactive flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 rounded-xl border border-slate-200 cursor-pointer shadow-sm">
+        <i data-lucide="upload" class="w-3.5 h-3.5 text-sky-500"></i>
+        <span>Upload Photo</span>
+      </label>
+      <input type="file" id="imageFileInput" accept="image/*" class="hidden">
+
+      <div class="h-5 w-px bg-slate-200 mx-0.5"></div>
+
+      <button id="btnExport" class="btn-interactive btn-shimmer flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-sm shadow-slate-900/15">
+        <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i>
+        <span>Export PNG</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace Area -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- Left Toolbar & Properties Panel -->
+    <aside id="leftSidebar" class="anim-sidebar w-72 border-r border-slate-200/80 bg-white/80 backdrop-blur-xl p-3.5 flex flex-col gap-3 overflow-y-auto shrink-0 z-20 transition-shadow duration-300">
+
+      <!-- PENCIL / BRUSH CONTROLS -->
+      <div id="pencilSection" class="panel-card p-3">
+        <div class="flex items-center justify-between mb-2.5">
+          <div class="text-[11px] font-semibold tracking-wider uppercase text-slate-500 flex items-center gap-1.5">
+            <span class="w-5 h-5 rounded-md bg-amber-100 text-amber-600 flex items-center justify-center">
+              <i data-lucide="pencil" class="w-3 h-3"></i>
+            </span>
+            <span>Pencil Brush</span>
+          </div>
+          <div class="w-6 h-6 rounded-full bg-slate-100 border border-slate-200/80 flex items-center justify-center">
+            <span id="brushPreviewDot" class="rounded-full bg-amber-400 border border-white shadow-sm transition-all duration-150" style="width: 10px; height: 10px;"></span>
+          </div>
+        </div>
+
+        <!-- Brush Color -->
+        <div class="mb-2.5">
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="text-[11px] font-medium text-slate-500">Ink Color</label>
+          </div>
+          <div class="flex items-center gap-2">
+            <input type="color" id="pencilColor" value="#F59E0B" class="w-7 h-7 rounded-lg border border-slate-200 bg-white cursor-pointer p-0.5 shadow-sm">
+            <div class="flex gap-1.5">
+              <button class="pencil-color-preset swatch-btn swatch-active w-5 h-5 rounded-full bg-amber-400 border border-black/10" data-color="#F59E0B" title="Amber"></button>
+              <button class="pencil-color-preset swatch-btn w-5 h-5 rounded-full bg-red-500 border border-black/10" data-color="#EF4444" title="Red"></button>
+              <button class="pencil-color-preset swatch-btn w-5 h-5 rounded-full bg-emerald-500 border border-black/10" data-color="#10B981" title="Emerald"></button>
+              <button class="pencil-color-preset swatch-btn w-5 h-5 rounded-full bg-sky-400 border border-black/10" data-color="#38BDF8" title="Sky"></button>
+              <button class="pencil-color-preset swatch-btn w-5 h-5 rounded-full bg-white border border-slate-300" data-color="#FFFFFF" title="White"></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Brush Size -->
+        <div class="mb-2.5">
+          <div class="flex justify-between text-[11px] text-slate-600 mb-1.5">
+            <span class="font-medium text-slate-500">Brush Size</span>
+            <span id="pencilSizeVal" class="text-amber-600 font-mono font-medium">5px</span>
+          </div>
+          <input type="range" id="pencilSize" min="1" max="40" value="5" style="--slider-accent: #f59e0b;" class="minimal-slider w-full cursor-pointer">
+        </div>
+
+        <button id="btnClearDrawings" class="btn-interactive w-full py-1.5 text-[11px] font-medium bg-slate-50 hover:bg-rose-50 text-slate-600 hover:text-rose-600 rounded-lg border border-slate-200/80 hover:border-rose-200 flex items-center justify-center gap-1.5">
+          <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+          <span>Clear Drawings Only</span>
+        </button>
+      </div>
+
+      <!-- Quick Panel Actions -->
+      <div class="panel-card p-3">
+        <div class="text-[11px] font-semibold tracking-wider uppercase text-slate-400 mb-2.5">Panel Actions</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btnAddBox" class="btn-interactive flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 rounded-xl border border-slate-200/80">
+            <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-rose-500"></i>
+            <span>Add Box</span>
+          </button>
+          <button id="btnDuplicate" class="btn-interactive flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 rounded-xl border border-slate-200/80 disabled:opacity-40 disabled:cursor-not-allowed">
+            <i data-lucide="copy" class="w-3.5 h-3.5 text-sky-500"></i>
+            <span>Duplicate</span>
+          </button>
+          <button id="btnDelete" class="btn-interactive flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-slate-50 hover:bg-rose-50 text-rose-600 rounded-xl border border-slate-200/80 hover:border-rose-200 disabled:opacity-40 disabled:cursor-not-allowed">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Delete</span>
+          </button>
+          <button id="btnClearAll" class="btn-interactive flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 rounded-xl border border-slate-200/80">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-slate-400"></i>
+            <span>Clear All</span>
+          </button>
+        </div>
+
+        <!-- Overlap & Collision Protection -->
+        <div class="mt-2.5 p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/70 flex flex-col gap-1">
+          <label for="chkPreventOverlap" class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+            <span class="flex items-center gap-1.5 font-medium">
+              <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-500"></i>
+              <span>Prevent Overlap</span>
+            </span>
+            <span class="relative inline-flex items-center">
+              <input type="checkbox" id="chkPreventOverlap" checked class="sr-only peer">
+              <span class="toggle-track w-8 h-[18px] bg-slate-300 rounded-full peer-checked:bg-slate-900"></span>
+              <span class="toggle-thumb absolute left-0.5 top-0.5 w-3.5 h-3.5 bg-white rounded-full shadow-sm peer-checked:translate-x-3.5"></span>
+            </span>
+          </label>
+          <div class="text-[10px] text-slate-400 leading-snug">
+            Stops panels from colliding or collapsing into each other.
+          </div>
+        </div>
+
+        <!-- Auto Gap (20mm) Toggle -->
+        <div class="mt-2 p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/70 flex flex-col gap-1">
+          <label for="chkAutoGap" class="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+            <span class="flex items-center gap-1.5 font-medium">
+              <i data-lucide="move-horizontal" class="w-3.5 h-3.5 text-sky-500"></i>
+              <span>Auto Gap</span>
+              <span id="autoGapBadge" class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-700 transition-colors">20mm</span>
+            </span>
+            <span class="relative inline-flex items-center">
+              <input type="checkbox" id="chkAutoGap" checked class="sr-only peer">
+              <span class="toggle-track w-8 h-[18px] bg-slate-300 rounded-full peer-checked:bg-slate-900"></span>
+              <span class="toggle-thumb absolute left-0.5 top-0.5 w-3.5 h-3.5 bg-white rounded-full shadow-sm peer-checked:translate-x-3.5"></span>
+            </span>
+          </label>
+          <div class="text-[10px] text-slate-400 leading-snug">
+            Adds 20mm spacing between panels. Turn off to remove all gap.
+          </div>
+        </div>
+      </div>
+
+      <!-- Styling Panel -->
+      <div class="panel-card p-3">
+        <div class="text-[11px] font-semibold tracking-wider uppercase text-slate-400 mb-2.5">Rectangle Style</div>
+
+        <!-- Border Color -->
+        <div class="mb-3">
+          <label class="block text-[11px] font-medium text-slate-500 mb-1.5">Border Color</label>
+          <div class="flex items-center gap-2">
+            <input type="color" id="styleColor" value="#EF4444" class="w-7 h-7 rounded-lg border border-slate-200 bg-white cursor-pointer p-0.5 shadow-sm">
+            <div class="flex gap-1.5">
+              <button class="color-preset swatch-btn swatch-active w-5 h-5 rounded-full bg-red-500 border border-black/10" data-color="#EF4444" title="Red"></button>
+              <button class="color-preset swatch-btn w-5 h-5 rounded-full bg-amber-400 border border-black/10" data-color="#F59E0B" title="Amber"></button>
+              <button class="color-preset swatch-btn w-5 h-5 rounded-full bg-emerald-500 border border-black/10" data-color="#10B981" title="Emerald"></button>
+              <button class="color-preset swatch-btn w-5 h-5 rounded-full bg-sky-500 border border-black/10" data-color="#0EA5E9" title="Sky"></button>
+              <button class="color-preset swatch-btn w-5 h-5 rounded-full bg-purple-500 border border-black/10" data-color="#A855F7" title="Purple"></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Border Thickness -->
+        <div class="mb-3">
+          <div class="flex justify-between text-[11px] text-slate-600 mb-1.5">
+            <span class="font-medium text-slate-500">Stroke Thickness</span>
+            <span id="strokeVal" class="text-slate-700 font-mono font-medium">4px</span>
+          </div>
+          <input type="range" id="styleStroke" min="1" max="14" value="4" style="--slider-accent: #ef4444;" class="minimal-slider w-full cursor-pointer">
+        </div>
+
+        <!-- Fill Opacity -->
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-600 mb-1.5">
+            <span class="font-medium text-slate-500">Fill Opacity</span>
+            <span id="opacityVal" class="text-slate-700 font-mono font-medium">15%</span>
+          </div>
+          <input type="range" id="styleOpacity" min="0" max="80" value="15" style="--slider-accent: #ef4444;" class="minimal-slider w-full cursor-pointer">
+        </div>
+      </div>
+
+      <!-- Geometry Inspector for Selected Rectangle -->
+      <div class="panel-card p-3">
+        <div class="flex items-center justify-between mb-2.5">
+          <div class="text-[11px] font-semibold tracking-wider uppercase text-slate-400">Transform</div>
+          <span id="selectionBadge" class="text-[10px] text-slate-400 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200/80 transition-colors">None selected</span>
+        </div>
+
+        <div id="inspectorControls" class="space-y-2.5 opacity-45 pointer-events-none transition-opacity duration-200">
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <span class="text-slate-400 text-[10px] font-medium">Width (px)</span>
+              <input type="number" id="propWidth" class="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-slate-900 focus:outline-none rounded-lg px-2 py-1 text-slate-800 mt-0.5 font-mono text-[11px] transition-colors">
+            </div>
+            <div>
+              <span class="text-slate-400 text-[10px] font-medium">Height (px)</span>
+              <input type="number" id="propHeight" class="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-slate-900 focus:outline-none rounded-lg px-2 py-1 text-slate-800 mt-0.5 font-mono text-[11px] transition-colors">
+            </div>
+            <div>
+              <span class="text-slate-400 text-[10px] font-medium">Center X</span>
+              <input type="number" id="propX" class="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-slate-900 focus:outline-none rounded-lg px-2 py-1 text-slate-800 mt-0.5 font-mono text-[11px] transition-colors">
+            </div>
+            <div>
+              <span class="text-slate-400 text-[10px] font-medium">Center Y</span>
+              <input type="number" id="propY" class="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-slate-900 focus:outline-none rounded-lg px-2 py-1 text-slate-800 mt-0.5 font-mono text-[11px] transition-colors">
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px] text-slate-500 mb-1.5">
+              <span class="font-medium">Edge Tilt / Skew</span>
+              <span id="propSkewVal" class="font-mono font-medium text-sky-600">0°</span>
+            </div>
+            <input type="range" id="propSkew" min="-35" max="35" value="0" style="--slider-accent: #0284c7;" class="minimal-slider w-full cursor-pointer">
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px] text-slate-500 mb-1.5">
+              <span class="font-medium">Overall Rotation</span>
+              <span id="propRotVal" class="font-mono font-medium text-emerald-600">0°</span>
+            </div>
+            <input type="range" id="propRotation" min="0" max="360" value="0" style="--slider-accent: #10b981;" class="minimal-slider w-full cursor-pointer">
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Collapsible Guide -->
+      <div id="guideAccordion" class="panel-card p-3 mt-auto">
+        <button id="btnToggleGuide" type="button" class="w-full flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase text-slate-500 hover:text-slate-800 transition-colors">
+          <span class="flex items-center gap-1.5">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-sky-500"></i>
+            <span>Quick Tips</span>
+          </span>
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5 guide-chevron text-slate-400"></i>
+        </button>
+        <div class="guide-content">
+          <div class="overflow-hidden">
+            <ul class="space-y-1.5 text-[10.5px] text-slate-500 pt-2.5 leading-relaxed">
+              <li class="flex items-start gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400 mt-1 shrink-0"></span><span><strong class="text-slate-700">Amber Pills:</strong> Pull any edge independently</span></li>
+              <li class="flex items-start gap-1.5"><span class="w-2 h-2 rounded-full bg-sky-400 mt-1 shrink-0"></span><span><strong class="text-slate-700">Cyan Diamonds:</strong> Tilt to match roof slope</span></li>
+              <li class="flex items-start gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-500 mt-1 shrink-0"></span><span><strong class="text-slate-700">Green Node:</strong> Rotate (hold Shift for 15°)</span></li>
+              <li class="flex items-start gap-1.5"><span class="w-2 h-2 rounded-full bg-rose-500 mt-1 shrink-0"></span><span><strong class="text-slate-700">Right-Click Box:</strong> Clone Top/Bottom/Left/Right</span></li>
+              <li class="flex items-start gap-1.5"><span class="w-2 h-2 rounded-full bg-slate-400 mt-1 shrink-0"></span><span><strong class="text-slate-700">Pan / Keys:</strong> Alt+Drag or Middle-Click · V / P / R</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Canvas Central Viewport -->
+    <main id="viewportContainer" class="flex-1 relative overflow-hidden canvas-grid-bg flex items-center justify-center cursor-default">
+
+      <!-- Drag & Drop Overlay Cue -->
+      <div id="dropBackdrop" class="absolute inset-5 z-40 rounded-3xl border-2 border-dashed border-slate-900/40 bg-white/85 backdrop-blur-xl flex flex-col items-center justify-center pointer-events-none opacity-0 scale-95 transition-all duration-200 shadow-2xl">
+        <div class="w-16 h-16 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-3 animate-bounce shadow-lg shadow-slate-900/20">
+          <i data-lucide="image-plus" class="w-8 h-8"></i>
+        </div>
+        <h2 class="text-base font-semibold text-slate-900">Drop roof photo here</h2>
+        <p class="text-xs text-slate-500 mt-1">Supports JPG, PNG, WEBP, or clipboard paste</p>
+      </div>
+
+      <!-- Empty State Onboarding Tour -->
+      <div id="emptyPrompt" class="anim-empty absolute z-10 flex flex-col p-6 max-w-lg w-[92%] bg-white/95 border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/5 backdrop-blur-xl">
+        <!-- Drag Image Dropzone -->
+        <label for="imageFileInput" id="tourDropZone" class="group flex flex-col items-center text-center p-6 rounded-2xl border-2 border-dashed border-slate-200 hover:border-slate-400 bg-slate-50/70 hover:bg-slate-50 cursor-pointer transition-all duration-200">
+          <div class="float-icon w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-3 shadow-lg shadow-slate-900/15 group-hover:scale-105 transition-transform">
+            <i data-lucide="image-plus" class="w-6 h-6"></i>
+          </div>
+          <h3 class="text-sm font-semibold text-slate-900">Drag &amp; Drop Roof Image Here</h3>
+          <p class="text-[11.5px] text-slate-500 mt-1 leading-relaxed">
+            Drop a photo anywhere on this workspace, click to browse, or paste (<kbd class="px-1.5 py-0.5 bg-white rounded text-slate-700 border border-slate-200 font-mono text-[10px]">Ctrl+V</kbd>).
+          </p>
+          <span class="btn-interactive mt-3.5 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 group-hover:bg-slate-800 text-white rounded-xl shadow-sm">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-sky-400"></i>
+            <span>Choose Image</span>
+          </span>
+        </label>
+
+        <!-- Quick Interactive Tour -->
+        <div class="mt-4">
+          <div class="flex items-center justify-between mb-2 px-0.5">
+            <span class="text-[10.5px] font-semibold tracking-wider uppercase text-slate-400">Quick Tour · How It Works</span>
+            <span class="text-[10px] text-slate-400">Hover a step to preview</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div data-tour-target="drop" class="tour-step-card p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 cursor-default">
+              <div class="flex items-center gap-1.5 mb-1">
+                <span class="w-4 h-4 rounded-full bg-slate-900 text-white text-[10px] font-semibold flex items-center justify-center">1</span>
+                <span class="text-[11px] font-semibold text-slate-800">Drop Image</span>
+              </div>
+              <p class="text-[10.5px] text-slate-500 leading-snug">Drag any roof photo or screenshot right onto the canvas.</p>
+            </div>
+
+            <div data-tour-target="left" class="tour-step-card p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 cursor-default">
+              <div class="flex items-center gap-1.5 mb-1">
+                <span class="w-4 h-4 rounded-full bg-sky-500 text-white text-[10px] font-semibold flex items-center justify-center">2</span>
+                <span class="text-[11px] font-semibold text-slate-800">Left Tools</span>
+              </div>
+              <p class="text-[10.5px] text-slate-500 leading-snug">Add panels, toggle 20mm gap, style borders, or use Pencil.</p>
+            </div>
+
+            <div data-tour-target="top" class="tour-step-card p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 cursor-default">
+              <div class="flex items-center gap-1.5 mb-1">
+                <span class="w-4 h-4 rounded-full bg-emerald-500 text-white text-[10px] font-semibold flex items-center justify-center">3</span>
+                <span class="text-[11px] font-semibold text-slate-800">Edit &amp; Export</span>
+              </div>
+              <p class="text-[10.5px] text-slate-500 leading-snug">Pull edges, tilt, right-click to clone, then Export PNG.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Main Canvas Element -->
+      <canvas id="mainCanvas" class="rounded-sm"></canvas>
+
+      <!-- Bottom Floating Canvas Controls (Zoom, Pan, Info) -->
+      <div class="anim-hud absolute bottom-4 right-4 z-30 flex items-center gap-1 bg-white/90 border border-slate-200/90 px-2.5 py-1.5 rounded-2xl backdrop-blur-xl shadow-lg shadow-slate-900/5 text-xs text-slate-600">
+        <button id="btnZoomOut" class="btn-interactive p-1.5 hover:bg-slate-100 rounded-xl text-slate-600 hover:text-slate-900" title="Zoom Out">
+          <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+        </button>
+        <span id="zoomLevelText" class="w-12 text-center font-mono font-medium text-[11px] text-slate-800">100%</span>
+        <button id="btnZoomIn" class="btn-interactive p-1.5 hover:bg-slate-100 rounded-xl text-slate-600 hover:text-slate-900" title="Zoom In">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+        </button>
+        <div class="h-3.5 w-px bg-slate-200 mx-1"></div>
+        <button id="btnFit" class="btn-interactive px-2.5 py-1 hover:bg-slate-100 rounded-xl text-[11px] font-medium text-slate-600 hover:text-slate-900" title="Fit to Screen">
+          Fit
+        </button>
+        <button id="btnResetView" class="btn-interactive px-2.5 py-1 hover:bg-slate-100 rounded-xl text-[11px] font-medium text-slate-600 hover:text-slate-900" title="100% Zoom">
+          1:1
+        </button>
+      </div>
+
+      <!-- Status Overlay Badge -->
+      <div class="anim-hud absolute top-4 left-4 z-30 bg-white/90 border border-slate-200/90 px-3.5 py-1.5 rounded-2xl backdrop-blur-xl text-xs flex items-center gap-3 shadow-lg shadow-slate-900/5">
+        <div class="flex items-center gap-1.5">
+          <span class="relative flex h-2 w-2">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-60"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
+          </span>
+          <span class="text-slate-500">Rectangles: <strong id="boxCountText" class="text-slate-900 font-mono font-semibold">0</strong></span>
+        </div>
+        <div class="h-3.5 w-px bg-slate-200"></div>
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span class="text-slate-500">Drawings: <strong id="strokeCountText" class="text-slate-900 font-mono font-semibold">0</strong></span>
+        </div>
+        <div class="h-3.5 w-px bg-slate-200"></div>
+        <span id="hudModeLabel" class="text-[11px] font-medium text-slate-600">Panel Mode</span>
+      </div>
+
+      <!-- Right-Click Context Menu -->
+      <div id="boxContextMenu" class="hidden context-menu-animate fixed z-50 w-56 bg-white/95 border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 backdrop-blur-xl py-1.5 text-xs text-slate-700 select-none">
+        <div class="px-3 py-1.5 text-[10px] font-semibold tracking-wider uppercase text-slate-400 border-b border-slate-100 flex items-center justify-between">
+          <span>Add Adjacent <span id="contextMenuGapBadge" class="text-sky-600 font-mono lowercase">(20mm)</span></span>
+          <span id="contextMenuTargetLabel" class="text-rose-500 font-mono"></span>
+        </div>
+        <div class="py-1 px-1">
+          <button data-action="add-top" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2.5 transition-colors group">
+            <i data-lucide="arrow-up" class="w-3.5 h-3.5 text-sky-500 transition-transform group-hover:-translate-y-0.5"></i>
+            <span class="flex-1 font-medium">Add to Top</span>
+            <kbd class="text-[10px] font-mono text-slate-400">↑</kbd>
+          </button>
+          <button data-action="add-bottom" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2.5 transition-colors group">
+            <i data-lucide="arrow-down" class="w-3.5 h-3.5 text-sky-500 transition-transform group-hover:translate-y-0.5"></i>
+            <span class="flex-1 font-medium">Add to Bottom</span>
+            <kbd class="text-[10px] font-mono text-slate-400">↓</kbd>
+          </button>
+          <button data-action="add-left" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2.5 transition-colors group">
+            <i data-lucide="arrow-left" class="w-3.5 h-3.5 text-sky-500 transition-transform group-hover:-translate-x-0.5"></i>
+            <span class="flex-1 font-medium">Add to Left</span>
+            <kbd class="text-[10px] font-mono text-slate-400">←</kbd>
+          </button>
+          <button data-action="add-right" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2.5 transition-colors group">
+            <i data-lucide="arrow-right" class="w-3.5 h-3.5 text-sky-500 transition-transform group-hover:translate-x-0.5"></i>
+            <span class="flex-1 font-medium">Add to Right</span>
+            <kbd class="text-[10px] font-mono text-slate-400">→</kbd>
+          </button>
+        </div>
+        <div class="border-t border-slate-100 my-1"></div>
+        <div class="py-1 px-1">
+          <button data-action="duplicate" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2.5 transition-colors">
+            <i data-lucide="copy" class="w-3.5 h-3.5 text-amber-500"></i>
+            <span class="flex-1 font-medium">Duplicate (Offset)</span>
+            <kbd class="text-[10px] font-mono text-slate-400">Ctrl+D</kbd>
+          </button>
+          <button data-action="rotate-90" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 flex items-center gap-2.5 transition-colors">
+            <i data-lucide="rotate-cw" class="w-3.5 h-3.5 text-emerald-500"></i>
+            <span class="flex-1 font-medium">Rotate 90°</span>
+          </button>
+          <button data-action="delete" class="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-50 text-rose-600 flex items-center gap-2.5 transition-colors">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span class="flex-1 font-medium">Delete Panel</span>
+            <kbd class="text-[10px] font-mono text-rose-400">Del</kbd>
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Toast notification system -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900/95 border border-slate-800 text-white text-xs font-medium shadow-xl shadow-slate-900/15 backdrop-blur-md pointer-events-none opacity-0 translate-y-3 scale-95 transition-all duration-300 flex items-center gap-2"></div>
+
+  <!-- Application Logic -->
+  <script>
+    lucide.createIcons();
+
+    // Application State
+    const state = {
+      image: null,
+      imageWidth: 0,
+      imageHeight: 0,
+
+      // View transform
+      zoom: 1.0,
+      panX: 0,
+      panY: 0,
+
+      // Active Tool: 'select', 'pencil', 'draw'
+      tool: 'select',
+
+      // Rectangles collection
+      boxes: [],
+      selectedId: null,
+
+      // Freehand drawing strokes
+      strokes: [], // Array of { points: [{x, y}], color: string, width: number }
+      currentStroke: null,
+
+      // Interaction state
+      isInteracting: false,
+      interactionMode: null, // 'move', 'resize', 'rotate', 'tilt', 'draw', 'edge_pull', 'pan', 'freehand'
+      activeHandle: null,
+      startX: 0,
+      startY: 0,
+      origBox: null,
+
+      // Purely visual hover & feedback state
+      hoveredHandle: null,
+      hoveredBoxId: null,
+      pulseEffect: null,
+
+      // Anti-collapse & Anti-overlap toggle
+      preventOverlap: true,
+
+      // Auto 20mm panel gap toggle (false = 0mm flush / no gap)
+      autoGap: true,
+
+      // Styling defaults
+      color: '#EF4444',
+      strokeWidth: 4,
+      opacity: 0.15,
+
+      // Pencil settings
+      pencilColor: '#F59E0B',
+      pencilSize: 5,
+
+      // History for Undo/Redo
+      undoStack: [],
+      redoStack: []
+    };
+
+    // DOM Elements
+    const canvas = document.getElementById('mainCanvas');
+    const ctx = canvas.getContext('2d');
+    const viewport = document.getElementById('viewportContainer');
+    const dropBackdrop = document.getElementById('dropBackdrop');
+    const emptyPrompt = document.getElementById('emptyPrompt');
+    const leftSidebar = document.getElementById('leftSidebar');
+    const tourDropZone = document.getElementById('tourDropZone');
+    const imageFileInput = document.getElementById('imageFileInput');
+    const btnExport = document.getElementById('btnExport');
+
+    const modeBarContainer = document.getElementById('modeBarContainer');
+    const modePillIndicator = document.getElementById('modePillIndicator');
+    const toolSelect = document.getElementById('toolSelect');
+    const toolPencil = document.getElementById('toolPencil');
+    const toolDrawBox = document.getElementById('toolDrawBox');
+    const hudModeLabel = document.getElementById('hudModeLabel');
+
+    const btnUndo = document.getElementById('btnUndo');
+    const btnRedo = document.getElementById('btnRedo');
+
+    const btnAddBox = document.getElementById('btnAddBox');
+    const btnDuplicate = document.getElementById('btnDuplicate');
+    const btnDelete = document.getElementById('btnDelete');
+    const btnClearAll = document.getElementById('btnClearAll');
+    const chkPreventOverlap = document.getElementById('chkPreventOverlap');
+    const chkAutoGap = document.getElementById('chkAutoGap');
+    const autoGapBadge = document.getElementById('autoGapBadge');
+    const contextMenuGapBadge = document.getElementById('contextMenuGapBadge');
+
+    const pencilSection = document.getElementById('pencilSection');
+    const pencilColor = document.getElementById('pencilColor');
+    const pencilSize = document.getElementById('pencilSize');
+    const pencilSizeVal = document.getElementById('pencilSizeVal');
+    const brushPreviewDot = document.getElementById('brushPreviewDot');
+    const btnClearDrawings = document.getElementById('btnClearDrawings');
+
+    const styleColor = document.getElementById('styleColor');
+    const styleStroke = document.getElementById('styleStroke');
+    const strokeVal = document.getElementById('strokeVal');
+    const styleOpacity = document.getElementById('styleOpacity');
+    const opacityVal = document.getElementById('opacityVal');
+
+    const inspectorControls = document.getElementById('inspectorControls');
+    const selectionBadge = document.getElementById('selectionBadge');
+    const propWidth = document.getElementById('propWidth');
+    const propHeight = document.getElementById('propHeight');
+    const propX = document.getElementById('propX');
+    const propY = document.getElementById('propY');
+    const propRotation = document.getElementById('propRotation');
+    const propRotVal = document.getElementById('propRotVal');
+    const propSkew = document.getElementById('propSkew');
+    const propSkewVal = document.getElementById('propSkewVal');
+
+    const btnZoomIn = document.getElementById('btnZoomIn');
+    const btnZoomOut = document.getElementById('btnZoomOut');
+    const btnFit = document.getElementById('btnFit');
+    const btnResetView = document.getElementById('btnResetView');
+    const zoomLevelText = document.getElementById('zoomLevelText');
+    const boxCountText = document.getElementById('boxCountText');
+    const strokeCountText = document.getElementById('strokeCountText');
+    const toast = document.getElementById('toast');
+
+    const guideAccordion = document.getElementById('guideAccordion');
+    const btnToggleGuide = document.getElementById('btnToggleGuide');
+
+    // Context Menu Elements
+    const contextMenu = document.getElementById('boxContextMenu');
+    const contextMenuTargetLabel = document.getElementById('contextMenuTargetLabel');
+    let contextTargetBoxId = null;
+
+    // UI Visual Helpers (animations & micro-interactions only)
+    function syncSliderFill(slider) {
+      if (!slider) return;
+      const min = Number(slider.min || 0);
+      const max = Number(slider.max || 100);
+      const val = Number(slider.value || 0);
+      const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+      const accent = slider.style.getPropertyValue('--slider-accent') || '#0f172a';
+      slider.style.background = `linear-gradient(to right, ${accent} 0%, ${accent} ${pct}%, #e2e8f0 ${pct}%, #e2e8f0 100%)`;
+    }
+
+    function syncAllSliders() {
+      document.querySelectorAll('input[type="range"].minimal-slider').forEach(syncSliderFill);
+    }
+
+    function updateBrushPreview() {
+      const size = Math.max(5, Math.min(20, 4 + state.pencilSize * 0.4));
+      brushPreviewDot.style.width = `${size}px`;
+      brushPreviewDot.style.height = `${size}px`;
+      brushPreviewDot.style.backgroundColor = state.pencilColor;
+    }
+
+    function triggerCountPop(el, newValue) {
+      if (el.textContent !== String(newValue)) {
+        el.textContent = newValue;
+        el.classList.remove('count-pop');
+        void el.offsetWidth;
+        el.classList.add('count-pop');
+      }
+    }
+
+    function triggerPulseRing(box) {
+      if (!box) return;
+      state.pulseEffect = {
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        rotation: box.rotation || 0,
+        skew: box.skew || 0,
+        color: box.color || state.color,
+        start: performance.now(),
+        duration: 420
+      };
+      function stepPulse() {
+        if (!state.pulseEffect) return;
+        const elapsed = performance.now() - state.pulseEffect.start;
+        render();
+        if (elapsed < state.pulseEffect.duration) {
+          requestAnimationFrame(stepPulse);
+        } else {
+          state.pulseEffect = null;
+          render();
+        }
+      }
+      requestAnimationFrame(stepPulse);
+    }
+
+    // Subtle click ripple on buttons
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.btn-interactive');
+      if (!btn || btn.disabled) return;
+      const rect = btn.getBoundingClientRect();
+      const circle = document.createElement('span');
+      const diameter = Math.max(rect.width, rect.height);
+      circle.style.width = circle.style.height = `${diameter}px`;
+      circle.style.left = `${e.clientX - rect.left}px`;
+      circle.style.top = `${e.clientY - rect.top}px`;
+      circle.classList.add('ripple-circle');
+      btn.appendChild(circle);
+      setTimeout(() => circle.remove(), 550);
+    });
+
+    // Guide accordion toggle
+    btnToggleGuide.addEventListener('click', () => {
+      guideAccordion.classList.toggle('guide-open');
+    });
+
+    // Update sliding pill position for mode selector
+    function updateModePill(toolName) {
+      let activeBtn = toolSelect;
+      if (toolName === 'pencil') activeBtn = toolPencil;
+      else if (toolName === 'draw') activeBtn = toolDrawBox;
+
+      const offsetLeft = activeBtn.offsetLeft - 4; // relative to p-1 (4px)
+      modePillIndicator.style.width = `${activeBtn.offsetWidth}px`;
+      modePillIndicator.style.transform = `translateX(${offsetLeft}px)`;
+
+      if (toolName === 'pencil') {
+        modePillIndicator.style.backgroundColor = '#f59e0b';
+      } else {
+        modePillIndicator.style.backgroundColor = '#0f172a';
+      }
+    }
+
+    // Toast helper
+    let toastTimer = null;
+    function showToast(msg) {
+      toast.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span><span>${msg}</span>`;
+      toast.classList.remove('opacity-0', 'translate-y-3', 'scale-95');
+      toast.classList.add('opacity-100', 'translate-y-0', 'scale-100');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-3', 'scale-95');
+        toast.classList.remove('opacity-100', 'translate-y-0', 'scale-100');
+      }, 2400);
+    }
+
+    // Save snapshot to history stack
+    function pushHistory() {
+      const snapshot = {
+        boxes: JSON.parse(JSON.stringify(state.boxes)),
+        strokes: JSON.parse(JSON.stringify(state.strokes))
+      };
+      state.undoStack.push(snapshot);
+      if (state.undoStack.length > 30) state.undoStack.shift();
+      state.redoStack = [];
+      updateUndoRedoButtons();
+    }
+
+    function updateUndoRedoButtons() {
+      btnUndo.disabled = state.undoStack.length === 0;
+      btnRedo.disabled = state.redoStack.length === 0;
+    }
+
+    btnUndo.addEventListener('click', () => {
+      if (state.undoStack.length === 0) return;
+      const current = {
+        boxes: JSON.parse(JSON.stringify(state.boxes)),
+        strokes: JSON.parse(JSON.stringify(state.strokes))
+      };
+      state.redoStack.push(current);
+      const prev = state.undoStack.pop();
+      state.boxes = prev.boxes;
+      state.strokes = prev.strokes;
+      if (!state.boxes.find(b => b.id === state.selectedId)) {
+        state.selectedId = null;
+      }
+      updateUndoRedoButtons();
+      updateInspector();
+      render();
+      showToast('Undo performed');
+    });
+
+    btnRedo.addEventListener('click', () => {
+      if (state.redoStack.length === 0) return;
+      const current = {
+        boxes: JSON.parse(JSON.stringify(state.boxes)),
+        strokes: JSON.parse(JSON.stringify(state.strokes))
+      };
+      state.undoStack.push(current);
+      const next = state.redoStack.pop();
+      state.boxes = next.boxes;
+      state.strokes = next.strokes;
+      updateUndoRedoButtons();
+      updateInspector();
+      render();
+      showToast('Redo performed');
+    });
+
+    // Right-Click Context Menu Handling
+    function hideContextMenu() {
+      contextMenu.classList.add('hidden');
+      contextTargetBoxId = null;
+    }
+
+    function showContextMenu(screenX, screenY, box) {
+      contextTargetBoxId = box.id;
+      contextMenuTargetLabel.textContent = box.id.replace('box_', '#');
+      contextMenu.classList.remove('hidden');
+
+      // Replay pop-in animation
+      contextMenu.classList.remove('context-menu-animate');
+      void contextMenu.offsetWidth;
+      contextMenu.classList.add('context-menu-animate');
+
+      const menuWidth = 224;
+      const menuHeight = 250;
+      const posX = (screenX + menuWidth > window.innerWidth) ? (window.innerWidth - menuWidth - 10) : screenX;
+      const posY = (screenY + menuHeight > window.innerHeight) ? (window.innerHeight - menuHeight - 10) : screenY;
+
+      contextMenu.style.left = `${posX}px`;
+      contextMenu.style.top = `${posY}px`;
+      lucide.createIcons();
+    }
+
+    function addDirectionalAdjacentBox(sourceBox, direction) {
+      pushHistory();
+      const gap = state.autoGap ? 4 : 0;
+      const deg = sourceBox.rotation || 0;
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+
+      let localOffsetX = 0;
+      let localOffsetY = 0;
+
+      if (direction === 'top') {
+        localOffsetY = -(sourceBox.height + gap);
+        if (gap === 0 && sourceBox.skew) localOffsetX = 2 * sourceBox.skew;
+      } else if (direction === 'bottom') {
+        localOffsetY = (sourceBox.height + gap);
+        if (gap === 0 && sourceBox.skew) localOffsetX = -2 * sourceBox.skew;
+      } else if (direction === 'left') {
+        localOffsetX = -(sourceBox.width + gap);
+      } else if (direction === 'right') {
+        localOffsetX = (sourceBox.width + gap);
+      }
+
+      const worldOffsetX = localOffsetX * cos - localOffsetY * sin;
+      const worldOffsetY = localOffsetX * sin + localOffsetY * cos;
+
+      const newBox = {
+        ...sourceBox,
+        id: 'box_' + Date.now(),
+        x: gap === 0 ? (sourceBox.x + worldOffsetX) : Math.round(sourceBox.x + worldOffsetX),
+        y: gap === 0 ? (sourceBox.y + worldOffsetY) : Math.round(sourceBox.y + worldOffsetY)
+      };
+
+      if (checkCollisionWithOthers(newBox, null)) {
+        showToast(`Cannot place panel on ${direction}: Space blocked or overlapping`);
+        return;
+      }
+
+      state.boxes.push(newBox);
+      state.selectedId = newBox.id;
+      updateInspector();
+      triggerPulseRing(newBox);
+      render();
+      showToast(`Added panel to ${direction} (${state.autoGap ? '20mm gap' : '0mm flush'})`);
+    }
+
+    contextMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const targetBox = state.boxes.find(b => b.id === contextTargetBoxId) || state.boxes.find(b => b.id === state.selectedId);
+      hideContextMenu();
+
+      if (!targetBox) return;
+
+      if (action === 'add-top') addDirectionalAdjacentBox(targetBox, 'top');
+      else if (action === 'add-bottom') addDirectionalAdjacentBox(targetBox, 'bottom');
+      else if (action === 'add-left') addDirectionalAdjacentBox(targetBox, 'left');
+      else if (action === 'add-right') addDirectionalAdjacentBox(targetBox, 'right');
+      else if (action === 'duplicate') duplicateSelected();
+      else if (action === 'rotate-90') {
+        pushHistory();
+        const nextRot = Math.round(((targetBox.rotation || 0) + 90) % 360);
+        const candidate = { ...targetBox, rotation: nextRot };
+        if (!checkCollisionWithOthers(candidate, targetBox.id)) {
+          targetBox.rotation = nextRot;
+          updateInspectorValues(targetBox);
+          triggerPulseRing(targetBox);
+          render();
+          showToast('Rotated 90°');
+        } else {
+          showToast('Cannot rotate: Blocked by adjacent panel');
+        }
+      } else if (action === 'delete') {
+        deleteSelected();
+      }
+    });
+
+    window.addEventListener('click', (e) => {
+      if (!contextMenu.contains(e.target)) {
+        hideContextMenu();
+      }
+    });
+
+    chkPreventOverlap.addEventListener('change', (e) => {
+      state.preventOverlap = e.target.checked;
+      showToast(state.preventOverlap ? 'Overlap prevention enabled' : 'Overlap prevention disabled');
+    });
+
+    function updateAutoGapUI() {
+      if (state.autoGap) {
+        autoGapBadge.textContent = '20mm';
+        autoGapBadge.className = 'text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-700 transition-colors';
+        if (contextMenuGapBadge) contextMenuGapBadge.textContent = '(20mm)';
+      } else {
+        autoGapBadge.textContent = 'Off';
+        autoGapBadge.className = 'text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-600 transition-colors';
+        if (contextMenuGapBadge) contextMenuGapBadge.textContent = '(0mm)';
+      }
+    }
+
+    chkAutoGap.addEventListener('change', (e) => {
+      state.autoGap = e.target.checked;
+      updateAutoGapUI();
+      showToast(state.autoGap ? 'Auto gap enabled (20mm)' : 'All gaps turned off (0mm flush)');
+    });
+
+    // Interactive Tour Step Hover Spotlights
+    document.querySelectorAll('[data-tour-target]').forEach(card => {
+      const target = card.dataset.tourTarget;
+      const getEl = () => {
+        if (target === 'left') return leftSidebar;
+        if (target === 'top') return modeBarContainer;
+        return tourDropZone;
+      };
+      card.addEventListener('mouseenter', () => {
+        const el = getEl();
+        if (el) el.classList.add('tour-spotlight');
+      });
+      card.addEventListener('mouseleave', () => {
+        const el = getEl();
+        if (el) el.classList.remove('tour-spotlight');
+      });
+    });
+
+    // Math & Geometry
+    function rotatePoint(px, py, cx, cy, deg) {
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const dx = px - cx;
+      const dy = py - cy;
+      return {
+        x: cx + dx * cos - dy * sin,
+        y: cy + dx * sin + dy * cos
+      };
+    }
+
+    function getBoxCorners(box) {
+      const cx = box.x;
+      const cy = box.y;
+      const hw = box.width / 2;
+      const hh = box.height / 2;
+      const skew = box.skew || 0;
+      const deg = box.rotation || 0;
+
+      const unrotated = [
+        { x: cx - hw + skew, y: cy - hh }, // 0: NW
+        { x: cx + hw + skew, y: cy - hh }, // 1: NE
+        { x: cx + hw - skew, y: cy + hh }, // 2: SE
+        { x: cx - hw - skew, y: cy + hh }  // 3: SW
+      ];
+
+      return unrotated.map(pt => rotatePoint(pt.x, pt.y, cx, cy, deg));
+    }
+
+    function screenToImage(screenX, screenY) {
+      const rect = canvas.getBoundingClientRect();
+      const xOnCanvas = screenX - rect.left;
+      const yOnCanvas = screenY - rect.top;
+      return {
+        x: (xOnCanvas - state.panX) / state.zoom,
+        y: (yOnCanvas - state.panY) / state.zoom
+      };
+    }
+
+    // Handles:
+    // - 4 Corners (NW, NE, SE, SW)
+    // - 4 Edge Pull Bars (Top, Bottom, Left, Right) -> pull edge directly along normal
+    // - 2 Tilt Diamonds (Cyan) -> Skew
+    // - 1 Rotation node (Green)
+    function getBoxHandles(box) {
+      const corners = getBoxCorners(box);
+      const deg = box.rotation || 0;
+
+      const topMid = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 };
+      const rightMid = { x: (corners[1].x + corners[2].x) / 2, y: (corners[1].y + corners[2].y) / 2 };
+      const bottomMid = { x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2 };
+      const leftMid = { x: (corners[3].x + corners[0].x) / 2, y: (corners[3].y + corners[0].y) / 2 };
+
+      const rad = (deg * Math.PI) / 180;
+      const dist = 32 / state.zoom;
+      const rotHandle = {
+        x: topMid.x + Math.sin(rad) * dist,
+        y: topMid.y - Math.cos(rad) * dist
+      };
+
+      // Tilt handles positioned slightly inside the edges
+      const tiltTop = { x: topMid.x - Math.cos(rad) * (20 / state.zoom), y: topMid.y - Math.sin(rad) * (20 / state.zoom) };
+      const tiltBottom = { x: bottomMid.x + Math.cos(rad) * (20 / state.zoom), y: bottomMid.y + Math.sin(rad) * (20 / state.zoom) };
+
+      return {
+        // Corners
+        c_nw: { x: corners[0].x, y: corners[0].y, cursor: 'nwse-resize', type: 'corner' },
+        c_ne: { x: corners[1].x, y: corners[1].y, cursor: 'nesw-resize', type: 'corner' },
+        c_se: { x: corners[2].x, y: corners[2].y, cursor: 'nwse-resize', type: 'corner' },
+        c_sw: { x: corners[3].x, y: corners[3].y, cursor: 'nesw-resize', type: 'corner' },
+
+        // Edge Pull handles (Yellow pill bars)
+        edge_top: { x: topMid.x, y: topMid.y, cursor: 'ns-resize', type: 'edge_pull', side: 'top' },
+        edge_bottom: { x: bottomMid.x, y: bottomMid.y, cursor: 'ns-resize', type: 'edge_pull', side: 'bottom' },
+        edge_left: { x: leftMid.x, y: leftMid.y, cursor: 'ew-resize', type: 'edge_pull', side: 'left' },
+        edge_right: { x: rightMid.x, y: rightMid.y, cursor: 'ew-resize', type: 'edge_pull', side: 'right' },
+
+        // Tilt / Skew handles (Cyan Diamonds)
+        tilt_top: { x: tiltTop.x, y: tiltTop.y, cursor: 'ew-resize', type: 'tilt', axis: 'horizontal' },
+        tilt_bottom: { x: tiltBottom.x, y: tiltBottom.y, cursor: 'ew-resize', type: 'tilt', axis: 'horizontal' },
+
+        // Rotation
+        rot: { x: rotHandle.x, y: rotHandle.y, cursor: 'grab', type: 'rot' }
+      };
+    }
+
+    function isPointInsideBox(pt, box) {
+      const corners = getBoxCorners(box);
+      let inside = false;
+      for (let i = 0, j = corners.length - 1; i < corners.length; j = i++) {
+        const xi = corners[i].x, yi = corners[i].y;
+        const xj = corners[j].x, yj = corners[j].y;
+        const intersect = ((yi > pt.y) !== (yj > pt.y)) &&
+          (pt.x < (xj - xi) * (pt.y - yi) / (yj - yi) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function doPolygonsIntersect(polyA, polyB) {
+      const polys = [polyA, polyB];
+      for (let i = 0; i < polys.length; i++) {
+        const p = polys[i];
+        for (let j = 0; j < p.length; j++) {
+          const next = (j + 1) % p.length;
+          const edge = { x: p[next].x - p[j].x, y: p[next].y - p[j].y };
+          const normal = { x: -edge.y, y: edge.x };
+
+          let minA = Infinity, maxA = -Infinity;
+          for (const pt of polyA) {
+            const proj = pt.x * normal.x + pt.y * normal.y;
+            if (proj < minA) minA = proj;
+            if (proj > maxA) maxA = proj;
+          }
+
+          let minB = Infinity, maxB = -Infinity;
+          for (const pt of polyB) {
+            const proj = pt.x * normal.x + pt.y * normal.y;
+            if (proj < minB) minB = proj;
+            if (proj > maxB) maxB = proj;
+          }
+
+          if (maxA < minB + 0.001 || maxB < minA + 0.001) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function checkCollisionWithOthers(candidateBox, ignoreId) {
+      if (!state.preventOverlap) return false;
+      const candPoly = getBoxCorners(candidateBox);
+      for (const b of state.boxes) {
+        if (b.id === ignoreId) continue;
+        const otherPoly = getBoxCorners(b);
+        if (doPolygonsIntersect(candPoly, otherPoly)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function getHitHandle(imgPt, box) {
+      const handles = getBoxHandles(box);
+      const hitRadius = 12 / state.zoom;
+      for (const [key, h] of Object.entries(handles)) {
+        const dist = Math.hypot(imgPt.x - h.x, imgPt.y - h.y);
+        if (dist <= hitRadius) {
+          return key;
+        }
+      }
+      return null;
+    }
+
+    function findBoxAt(imgPt) {
+      for (let i = state.boxes.length - 1; i >= 0; i--) {
+        if (isPointInsideBox(imgPt, state.boxes[i])) {
+          return state.boxes[i];
+        }
+      }
+      return null;
+    }
+
+    // Render Scheduler (prevents frame drops during high-frequency pointermove/wheel)
+    let renderPending = false;
+    function scheduleRender() {
+      if (!renderPending) {
+        renderPending = true;
+        requestAnimationFrame(() => {
+          renderPending = false;
+          render();
+        });
+      }
+    }
+
+    // Draw the top-to-center V chevron inside a panel (clipped cleanly to panel edges)
+    function drawPanelVChevron(targetCtx, box, corners, zoomScale) {
+      const centerX = (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4;
+      const centerY = (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4;
+      targetCtx.clip();
+      targetCtx.beginPath();
+      targetCtx.moveTo(corners[0].x, corners[0].y);
+      targetCtx.lineTo(centerX, centerY);
+      targetCtx.lineTo(corners[1].x, corners[1].y);
+      targetCtx.lineWidth = Math.max(1, (box.strokeWidth || state.strokeWidth) * 0.65) / zoomScale;
+      targetCtx.strokeStyle = box.color || state.color;
+      targetCtx.lineCap = 'round';
+      targetCtx.lineJoin = 'round';
+      targetCtx.stroke();
+    }
+
+    // Render Canvas
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!state.image) return;
+
+      ctx.save();
+      ctx.translate(state.panX, state.panY);
+      ctx.scale(state.zoom, state.zoom);
+
+      // Soft shadow behind the photo sheet on light canvas
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+      ctx.shadowBlur = 28 / state.zoom;
+      ctx.shadowOffsetY = 8 / state.zoom;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, state.imageWidth, state.imageHeight);
+      ctx.restore();
+
+      // 1. Draw Background Image
+      ctx.drawImage(state.image, 0, 0, state.imageWidth, state.imageHeight);
+
+      // 2. Draw Freehand Sketches
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const stroke of state.strokes) {
+        if (!stroke.points || stroke.points.length === 0) continue;
+        ctx.beginPath();
+        ctx.strokeStyle = stroke.color;
+        ctx.lineWidth = stroke.width / state.zoom;
+        ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+        for (let i = 1; i < stroke.points.length; i++) {
+          ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+        }
+        ctx.stroke();
+      }
+
+      // 3. Draw Active Freehand Stroke
+      if (state.currentStroke && state.currentStroke.points.length > 0) {
+        ctx.beginPath();
+        ctx.strokeStyle = state.currentStroke.color;
+        ctx.lineWidth = state.currentStroke.width / state.zoom;
+        ctx.moveTo(state.currentStroke.points[0].x, state.currentStroke.points[0].y);
+        for (let i = 1; i < state.currentStroke.points.length; i++) {
+          ctx.lineTo(state.currentStroke.points[i].x, state.currentStroke.points[i].y);
+        }
+        ctx.stroke();
+      }
+
+      // 4. Draw Rectangles / Tilted Polygons
+      for (const box of state.boxes) {
+        const isSelected = box.id === state.selectedId;
+        const isHovered = box.id === state.hoveredBoxId && !isSelected && state.tool === 'select';
+        const corners = getBoxCorners(box);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(corners[0].x, corners[0].y);
+        for (let i = 1; i < corners.length; i++) {
+          ctx.lineTo(corners[i].x, corners[i].y);
+        }
+        ctx.closePath();
+
+        const alpha = box.opacity !== undefined ? box.opacity : state.opacity;
+        ctx.fillStyle = hexToRgba(box.color || state.color, isHovered ? Math.min(0.85, alpha + 0.08) : alpha);
+        ctx.fill();
+
+        ctx.lineWidth = (box.strokeWidth || state.strokeWidth) / state.zoom;
+        ctx.strokeStyle = box.color || state.color;
+        ctx.lineJoin = 'miter';
+        ctx.stroke();
+
+        if (isHovered) {
+          ctx.lineWidth = 1.5 / state.zoom;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+          ctx.stroke();
+        }
+
+        if (isSelected) {
+          ctx.lineWidth = 1.5 / state.zoom;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.setLineDash([4 / state.zoom, 4 / state.zoom]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        drawPanelVChevron(ctx, box, corners, state.zoom);
+
+        ctx.restore();
+      }
+
+      // Visual-only pulse halo on new/selected box
+      if (state.pulseEffect) {
+        const p = state.pulseEffect;
+        const t = Math.min(1, (performance.now() - p.start) / p.duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const expand = (16 * ease) / state.zoom;
+        const pulseBox = {
+          x: p.x,
+          y: p.y,
+          width: p.width + expand * 2,
+          height: p.height + expand * 2,
+          rotation: p.rotation,
+          skew: p.skew
+        };
+        const pCorners = getBoxCorners(pulseBox);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pCorners[0].x, pCorners[0].y);
+        for (let i = 1; i < pCorners.length; i++) ctx.lineTo(pCorners[i].x, pCorners[i].y);
+        ctx.closePath();
+        ctx.strokeStyle = hexToRgba(p.color, 0.65 * (1 - ease));
+        ctx.lineWidth = (3 * (1 - ease * 0.5)) / state.zoom;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 5. Draw Handles for Selected Rectangle
+      const selectedBox = state.boxes.find(b => b.id === state.selectedId);
+      if (selectedBox && state.tool !== 'pencil') {
+        const handles = getBoxHandles(selectedBox);
+        const baseRadius = 5 / state.zoom;
+
+        // Line to rotation handle
+        ctx.beginPath();
+        ctx.strokeStyle = '#10B981';
+        ctx.lineWidth = 1.5 / state.zoom;
+        ctx.moveTo(handles.edge_top.x, handles.edge_top.y);
+        ctx.lineTo(handles.rot.x, handles.rot.y);
+        ctx.stroke();
+
+        for (const [key, h] of Object.entries(handles)) {
+          const isHandleHovered = state.hoveredHandle === key;
+          const handleRadius = isHandleHovered ? baseRadius * 1.25 : baseRadius;
+
+          ctx.beginPath();
+          if (h.type === 'rot') {
+            ctx.arc(h.x, h.y, handleRadius * 1.3, 0, Math.PI * 2);
+            ctx.fillStyle = '#10B981';
+            ctx.fill();
+            ctx.lineWidth = 2 / state.zoom;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.stroke();
+          } else if (h.type === 'tilt') {
+            // Skew Diamond (Cyan)
+            const dSize = handleRadius * 1.4;
+            ctx.moveTo(h.x, h.y - dSize);
+            ctx.lineTo(h.x + dSize, h.y);
+            ctx.lineTo(h.x, h.y + dSize);
+            ctx.lineTo(h.x - dSize, h.y);
+            ctx.closePath();
+            ctx.fillStyle = '#38BDF8';
+            ctx.fill();
+            ctx.lineWidth = 1.5 / state.zoom;
+            ctx.strokeStyle = '#0284C7';
+            ctx.stroke();
+          } else if (h.type === 'edge_pull') {
+            // Free Edge Pull Handles (Amber/Yellow rounded pills on midpoints)
+            const scaleBoost = isHandleHovered ? 1.18 : 1;
+            const pw = ((h.side === 'top' || h.side === 'bottom') ? (16 / state.zoom) : (7 / state.zoom)) * scaleBoost;
+            const ph = ((h.side === 'top' || h.side === 'bottom') ? (7 / state.zoom) : (16 / state.zoom)) * scaleBoost;
+            ctx.save();
+            ctx.translate(h.x, h.y);
+            ctx.rotate(((selectedBox.rotation || 0) * Math.PI) / 180);
+            ctx.beginPath();
+            ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 3 / state.zoom);
+            ctx.fillStyle = '#F59E0B';
+            ctx.fill();
+            ctx.lineWidth = 1.5 / state.zoom;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            // Corner Resize Squares
+            const size = handleRadius * 1.8;
+            ctx.rect(h.x - size / 2, h.y - size / 2, size, size);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.lineWidth = 1.5 / state.zoom;
+            ctx.strokeStyle = '#EF4444';
+            ctx.stroke();
+          }
+        }
+      }
+
+      ctx.restore();
+
+      triggerCountPop(boxCountText, state.boxes.length);
+      triggerCountPop(strokeCountText, state.strokes.length);
+      zoomLevelText.textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+
+    function hexToRgba(hex, alpha) {
+      let c = hex.replace('#', '');
+      if (c.length === 3) c = c.split('').map(x => x + x).join('');
+      const num = parseInt(c, 16);
+      return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+    }
+
+    function resizeCanvas() {
+      const rect = viewport.getBoundingClientRect();
+      canvas.width = rect.width;
+      canvas.height = rect.height;
+      updateModePill(state.tool);
+      render();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function fitImageToViewport() {
+      if (!state.image) return;
+      const vW = canvas.width || viewport.clientWidth;
+      const vH = canvas.height || viewport.clientHeight;
+      const margin = 40;
+      const scaleX = (vW - margin * 2) / state.imageWidth;
+      const scaleY = (vH - margin * 2) / state.imageHeight;
+      state.zoom = Math.min(scaleX, scaleY, 1.2);
+      state.panX = (vW - state.imageWidth * state.zoom) / 2;
+      state.panY = (vH - state.imageHeight * state.zoom) / 2;
+      render();
+    }
+
+    function loadImage(img) {
+      state.image = img;
+      state.imageWidth = img.naturalWidth || img.width;
+      state.imageHeight = img.naturalHeight || img.height;
+      emptyPrompt.classList.add('hidden');
+      leftSidebar.classList.remove('tour-spotlight');
+      modeBarContainer.classList.remove('tour-spotlight');
+
+      resizeCanvas();
+      fitImageToViewport();
+
+      state.selectedId = null;
+      state.strokes = [];
+      state.undoStack = [];
+      state.redoStack = [];
+      updateUndoRedoButtons();
+      updateInspector();
+      render();
+    }
+
+    function handleFile(file) {
+      if (!file || !file.type.startsWith('image/')) {
+        showToast('Please select a valid image file');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          state.boxes = [];
+          loadImage(img);
+          showToast('Image loaded — use left tools to add & edit panels');
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    imageFileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+    // Drag-and-Drop Image Anywhere
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      dropBackdrop.classList.remove('opacity-0', 'scale-95', 'pointer-events-none');
+      dropBackdrop.classList.add('opacity-100', 'scale-100');
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0) {
+        dragCounter = 0;
+        dropBackdrop.classList.add('opacity-0', 'scale-95', 'pointer-events-none');
+        dropBackdrop.classList.remove('opacity-100', 'scale-100');
+      }
+    });
+
+    window.addEventListener('dragover', (e) => e.preventDefault());
+
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      dropBackdrop.classList.add('opacity-0', 'scale-95', 'pointer-events-none');
+      dropBackdrop.classList.remove('opacity-100', 'scale-100');
+
+      if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+        handleFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    window.addEventListener('paste', (e) => {
+      const items = (e.clipboardData || window.clipboardData).items;
+      for (const item of items) {
+        if (item.type.indexOf('image') !== -1) {
+          const blob = item.getAsFile();
+          handleFile(blob);
+          showToast('Image pasted from clipboard');
+          break;
+        }
+      }
+    });
+
+    // Tool switching
+    function setTool(toolName) {
+      state.tool = toolName;
+
+      const baseClass = 'relative z-10 flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors duration-200';
+      toolSelect.className = `${baseClass} text-slate-600 hover:text-slate-900`;
+      toolPencil.className = `${baseClass} text-slate-600 hover:text-slate-900`;
+      toolDrawBox.className = `${baseClass} text-slate-600 hover:text-slate-900`;
+
+      pencilSection.classList.remove('pencil-card-active');
+
+      if (toolName === 'select') {
+        toolSelect.className = `${baseClass} text-white`;
+        hudModeLabel.textContent = 'Panel Mode';
+      } else if (toolName === 'pencil') {
+        toolPencil.className = `${baseClass} text-slate-950 font-semibold`;
+        pencilSection.classList.add('pencil-card-active');
+        hudModeLabel.textContent = 'Pencil Mode';
+      } else if (toolName === 'draw') {
+        toolDrawBox.className = `${baseClass} text-white`;
+        hudModeLabel.textContent = 'Draw Box Mode';
+      }
+
+      updateModePill(toolName);
+      render();
+    }
+
+    toolSelect.addEventListener('click', () => setTool('select'));
+    toolPencil.addEventListener('click', () => setTool('pencil'));
+    toolDrawBox.addEventListener('click', () => setTool('draw'));
+
+    // Pencil controls
+    pencilColor.addEventListener('input', (e) => {
+      state.pencilColor = e.target.value;
+      document.querySelectorAll('.pencil-color-preset').forEach(b => b.classList.remove('swatch-active'));
+      updateBrushPreview();
+    });
+
+    document.querySelectorAll('.pencil-color-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.pencilColor = btn.dataset.color;
+        pencilColor.value = state.pencilColor;
+        document.querySelectorAll('.pencil-color-preset').forEach(b => b.classList.remove('swatch-active'));
+        btn.classList.add('swatch-active');
+        updateBrushPreview();
+      });
+    });
+
+    pencilSize.addEventListener('input', (e) => {
+      state.pencilSize = Number(e.target.value);
+      pencilSizeVal.textContent = `${state.pencilSize}px`;
+      syncSliderFill(pencilSize);
+      updateBrushPreview();
+    });
+
+    btnClearDrawings.addEventListener('click', () => {
+      if (state.strokes.length === 0) return;
+      pushHistory();
+      state.strokes = [];
+      render();
+      showToast('All pencil drawings cleared');
+    });
+
+    // Prevent browser native middle-click autoscroll from hijacking pan drag
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    canvas.addEventListener('auxclick', (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+
+    // POINTER EVENTS: Move, Free Edge Pull, Tilt, Resize, Rotate & Pencil Draw
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!state.image) return;
+      if (e.button === 2) return;
+      if (e.button === 1) e.preventDefault();
+      hideContextMenu();
+
+      canvas.setPointerCapture(e.pointerId);
+
+      const pt = screenToImage(e.clientX, e.clientY);
+      state.startX = pt.x;
+      state.startY = pt.y;
+
+      // Middle click / Alt click -> Pan canvas
+      if (e.button === 1 || e.altKey) {
+        state.isInteracting = true;
+        state.interactionMode = 'pan';
+        state.startPanX = e.clientX - state.panX;
+        state.startPanY = e.clientY - state.panY;
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+
+      // FREEHAND PENCIL DRAWING MODE
+      if (state.tool === 'pencil') {
+        pushHistory();
+        state.isInteracting = true;
+        state.interactionMode = 'freehand';
+        state.currentStroke = {
+          points: [{ x: pt.x, y: pt.y }],
+          color: state.pencilColor,
+          width: state.pencilSize
+        };
+        render();
+        return;
+      }
+
+      // Selected Rectangle Handle Interaction
+      const selectedBox = state.boxes.find(b => b.id === state.selectedId);
+      if (selectedBox) {
+        const handle = getHitHandle(pt, selectedBox);
+        if (handle) {
+          pushHistory();
+          state.isInteracting = true;
+          state.activeHandle = handle;
+          state.origBox = { ...selectedBox };
+          if (handle === 'rot') {
+            state.interactionMode = 'rotate';
+          } else if (handle.startsWith('tilt')) {
+            state.interactionMode = 'tilt';
+          } else if (handle.startsWith('edge_')) {
+            state.interactionMode = 'edge_pull'; // Free individual edge pulling!
+          } else {
+            state.interactionMode = 'resize';
+          }
+          return;
+        }
+      }
+
+      // Draw New Rectangle Mode
+      if (state.tool === 'draw') {
+        pushHistory();
+        const newId = 'box_' + Date.now();
+        const newBox = {
+          id: newId,
+          x: pt.x,
+          y: pt.y,
+          width: 5,
+          height: 5,
+          skew: 0,
+          rotation: 0,
+          color: state.color,
+          strokeWidth: state.strokeWidth,
+          opacity: state.opacity
+        };
+        state.boxes.push(newBox);
+        state.selectedId = newId;
+        state.isInteracting = true;
+        state.interactionMode = 'draw';
+        state.origBox = { ...newBox };
+        state.drawStartCenter = { x: pt.x, y: pt.y };
+        updateInspector();
+        render();
+        return;
+      }
+
+      // Select / Move Panel
+      const hitBox = findBoxAt(pt);
+      if (hitBox) {
+        const changedSelection = state.selectedId !== hitBox.id;
+        state.selectedId = hitBox.id;
+        state.isInteracting = true;
+        state.interactionMode = 'move';
+        state.origBox = { ...hitBox };
+        canvas.style.cursor = 'move';
+        updateInspector();
+        if (changedSelection) triggerPulseRing(hitBox);
+        render();
+      } else {
+        state.selectedId = null;
+        updateInspector();
+        render();
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!state.image) return;
+      const pt = screenToImage(e.clientX, e.clientY);
+
+      if (state.isInteracting) {
+        // Pan
+        if (state.interactionMode === 'pan') {
+          state.panX = e.clientX - state.startPanX;
+          state.panY = e.clientY - state.startPanY;
+          scheduleRender();
+          return;
+        }
+
+        // Freehand Pencil Draw
+        if (state.interactionMode === 'freehand' && state.currentStroke) {
+          state.currentStroke.points.push({ x: pt.x, y: pt.y });
+          render();
+          return;
+        }
+
+        const selectedBox = state.boxes.find(b => b.id === state.selectedId);
+
+        // Draw Box Mode
+        if (state.interactionMode === 'draw' && selectedBox) {
+          const w = Math.abs(pt.x - state.drawStartCenter.x) * 2;
+          const h = Math.abs(pt.y - state.drawStartCenter.y) * 2;
+          const candidate = {
+            ...selectedBox,
+            width: Math.max(10, w),
+            height: Math.max(10, h)
+          };
+          if (!checkCollisionWithOthers(candidate, selectedBox.id)) {
+            selectedBox.width = candidate.width;
+            selectedBox.height = candidate.height;
+          }
+          updateInspectorValues(selectedBox);
+          render();
+          return;
+        }
+
+        // Move Rectangle
+        if (state.interactionMode === 'move' && selectedBox) {
+          const dx = pt.x - state.startX;
+          const dy = pt.y - state.startY;
+
+          const candidate = {
+            ...selectedBox,
+            x: Math.round(state.origBox.x + dx),
+            y: Math.round(state.origBox.y + dy)
+          };
+
+          if (!checkCollisionWithOthers(candidate, selectedBox.id)) {
+            selectedBox.x = candidate.x;
+            selectedBox.y = candidate.y;
+          } else {
+            // Smooth sliding fallback along X axis
+            const candX = { ...selectedBox, x: candidate.x };
+            if (!checkCollisionWithOthers(candX, selectedBox.id)) {
+              selectedBox.x = candidate.x;
+            } else {
+              // Sliding fallback along Y axis
+              const candY = { ...selectedBox, y: candidate.y };
+              if (!checkCollisionWithOthers(candY, selectedBox.id)) {
+                selectedBox.y = candidate.y;
+              }
+            }
+          }
+          updateInspectorValues(selectedBox);
+          render();
+          return;
+        }
+
+        // FREE EDGE PULLING: Pull Top, Bottom, Left, or Right edge independently
+        if (state.interactionMode === 'edge_pull' && selectedBox) {
+          const candidate = pullEdge(selectedBox, state.activeHandle, pt, state.origBox);
+          if (!checkCollisionWithOthers(candidate, selectedBox.id)) {
+            selectedBox.width = candidate.width;
+            selectedBox.height = candidate.height;
+            selectedBox.x = candidate.x;
+            selectedBox.y = candidate.y;
+            updateInspectorValues(selectedBox);
+            render();
+          }
+          return;
+        }
+
+        // Tilt / Skew Dragging
+        if (state.interactionMode === 'tilt' && selectedBox) {
+          const deg = selectedBox.rotation || 0;
+          const localPt = rotatePoint(pt.x, pt.y, selectedBox.x, selectedBox.y, -deg);
+          const localStart = rotatePoint(state.startX, state.startY, selectedBox.x, selectedBox.y, -deg);
+          const deltaX = localPt.x - localStart.x;
+
+          const sign = state.activeHandle === 'tilt_top' ? 1 : -1;
+          const targetSkew = Math.max(-50, Math.min(50, Math.round(state.origBox.skew + deltaX * sign)));
+
+          const candidate = { ...selectedBox, skew: targetSkew };
+          if (!checkCollisionWithOthers(candidate, selectedBox.id)) {
+            selectedBox.skew = targetSkew;
+            updateInspectorValues(selectedBox);
+            render();
+          }
+          return;
+        }
+
+        // Rotate
+        if (state.interactionMode === 'rotate' && selectedBox) {
+          const rad = Math.atan2(pt.y - selectedBox.y, pt.x - selectedBox.x);
+          let deg = (rad * 180) / Math.PI + 90;
+          if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+          const targetRotation = Math.round((deg % 360 + 360) % 360);
+
+          const candidate = { ...selectedBox, rotation: targetRotation };
+          if (!checkCollisionWithOthers(candidate, selectedBox.id)) {
+            selectedBox.rotation = targetRotation;
+            updateInspectorValues(selectedBox);
+            render();
+          }
+          return;
+        }
+
+        // Corner Resize
+        if (state.interactionMode === 'resize' && selectedBox) {
+          const candidate = getResizedCandidate(selectedBox, state.activeHandle, pt, state.origBox);
+          if (!checkCollisionWithOthers(candidate, selectedBox.id)) {
+            selectedBox.width = candidate.width;
+            selectedBox.height = candidate.height;
+            selectedBox.x = candidate.x;
+            selectedBox.y = candidate.y;
+            updateInspectorValues(selectedBox);
+            render();
+          }
+          return;
+        }
+      }
+
+      // Dynamic cursor hover states
+      if (state.tool === 'pencil') {
+        canvas.style.cursor = 'crosshair';
+        if (state.hoveredHandle || state.hoveredBoxId) {
+          state.hoveredHandle = null;
+          state.hoveredBoxId = null;
+          scheduleRender();
+        }
+        return;
+      }
+      if (state.tool === 'draw') {
+        canvas.style.cursor = 'crosshair';
+        if (state.hoveredHandle || state.hoveredBoxId) {
+          state.hoveredHandle = null;
+          state.hoveredBoxId = null;
+          scheduleRender();
+        }
+        return;
+      }
+
+      const prevHoveredHandle = state.hoveredHandle;
+      const prevHoveredBox = state.hoveredBoxId;
+      let nextHoveredHandle = null;
+      let nextHoveredBox = null;
+
+      const selectedBox = state.boxes.find(b => b.id === state.selectedId);
+      if (selectedBox) {
+        const handle = getHitHandle(pt, selectedBox);
+        if (handle) {
+          const handles = getBoxHandles(selectedBox);
+          canvas.style.cursor = handles[handle].cursor;
+          nextHoveredHandle = handle;
+          if (prevHoveredHandle !== nextHoveredHandle || prevHoveredBox !== nextHoveredBox) {
+            state.hoveredHandle = nextHoveredHandle;
+            state.hoveredBoxId = null;
+            scheduleRender();
+          }
+          return;
+        }
+      }
+
+      const hoverBox = findBoxAt(pt);
+      if (hoverBox) {
+        canvas.style.cursor = 'move';
+        nextHoveredBox = hoverBox.id;
+      } else {
+        canvas.style.cursor = 'default';
+      }
+
+      if (prevHoveredHandle !== nextHoveredHandle || prevHoveredBox !== nextHoveredBox) {
+        state.hoveredHandle = nextHoveredHandle;
+        state.hoveredBoxId = nextHoveredBox;
+        scheduleRender();
+      }
+    });
+
+    function endPointerInteraction(e) {
+      if (e && canvas.hasPointerCapture && canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+      if (state.isInteracting && state.interactionMode === 'freehand' && state.currentStroke) {
+        state.strokes.push(state.currentStroke);
+        state.currentStroke = null;
+      } else if (state.isInteracting && state.interactionMode === 'draw') {
+        const createdBox = state.boxes.find(b => b.id === state.selectedId);
+        setTool('select');
+        if (createdBox) triggerPulseRing(createdBox);
+      }
+      if (state.interactionMode === 'pan') {
+        canvas.style.cursor = 'default';
+      }
+      state.isInteracting = false;
+      state.interactionMode = null;
+      state.activeHandle = null;
+      state.origBox = null;
+      render();
+    }
+    canvas.addEventListener('pointerup', endPointerInteraction);
+    canvas.addEventListener('pointercancel', endPointerInteraction);
+
+    // FREE EDGE PULL MATH: Moves only the targeted edge along local coordinates
+    function pullEdge(box, handleKey, currentPt, orig) {
+      const deg = orig.rotation || 0;
+      const localCurrent = rotatePoint(currentPt.x, currentPt.y, orig.x, orig.y, -deg);
+      const localStart = rotatePoint(state.startX, state.startY, orig.x, orig.y, -deg);
+      const dx = localCurrent.x - localStart.x;
+      const dy = localCurrent.y - localStart.y;
+
+      let hw = orig.width / 2;
+      let hh = orig.height / 2;
+
+      let left = -hw, right = hw, top = -hh, bottom = hh;
+
+      if (handleKey === 'edge_right') {
+        right += dx;
+      } else if (handleKey === 'edge_left') {
+        left += dx;
+      } else if (handleKey === 'edge_bottom') {
+        bottom += dy;
+      } else if (handleKey === 'edge_top') {
+        top += dy;
+      }
+
+      const newW = Math.max(16, right - left);
+      const newH = Math.max(16, bottom - top);
+
+      // Re-center rectangle in world coordinates
+      const centerShiftLocal = { x: (left + right) / 2, y: (top + bottom) / 2 };
+      const worldCenter = rotatePoint(orig.x + centerShiftLocal.x, orig.y + centerShiftLocal.y, orig.x, orig.y, deg);
+
+      return {
+        ...box,
+        width: Math.round(newW),
+        height: Math.round(newH),
+        x: Math.round(worldCenter.x),
+        y: Math.round(worldCenter.y)
+      };
+    }
+
+    // Corner Resize Math
+    function getResizedCandidate(box, handle, currentPt, orig) {
+      const deg = orig.rotation || 0;
+      const localCurrent = rotatePoint(currentPt.x, currentPt.y, orig.x, orig.y, -deg);
+      const localStart = rotatePoint(state.startX, state.startY, orig.x, orig.y, -deg);
+      const dx = localCurrent.x - localStart.x;
+      const dy = localCurrent.y - localStart.y;
+
+      let hw = orig.width / 2;
+      let hh = orig.height / 2;
+
+      let left = -hw, right = hw, top = -hh, bottom = hh;
+
+      if (handle.includes('ne') || handle.includes('se')) right += dx;
+      if (handle.includes('nw') || handle.includes('sw')) left += dx;
+      if (handle.includes('se') || handle.includes('sw')) bottom += dy;
+      if (handle.includes('nw') || handle.includes('ne')) top += dy;
+
+      const newW = Math.max(16, right - left);
+      const newH = Math.max(16, bottom - top);
+
+      const centerShiftLocal = { x: (left + right) / 2, y: (top + bottom) / 2 };
+      const worldCenter = rotatePoint(orig.x + centerShiftLocal.x, orig.y + centerShiftLocal.y, orig.x, orig.y, deg);
+
+      return {
+        ...box,
+        width: Math.round(newW),
+        height: Math.round(newH),
+        x: Math.round(worldCenter.x),
+        y: Math.round(worldCenter.y)
+      };
+    }
+
+    // Inspector
+    function updateInspector() {
+      const selectedBox = state.boxes.find(b => b.id === state.selectedId);
+      btnDuplicate.disabled = !selectedBox;
+      btnDelete.disabled = !selectedBox;
+
+      if (!selectedBox) {
+        inspectorControls.classList.add('opacity-45', 'pointer-events-none');
+        selectionBadge.textContent = 'None selected';
+        selectionBadge.className = 'text-[10px] text-slate-400 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200/80 transition-colors';
+        return;
+      }
+
+      inspectorControls.classList.remove('opacity-45', 'pointer-events-none');
+      selectionBadge.textContent = selectedBox.id.replace('box_', 'Box #');
+      selectionBadge.className = 'text-[10px] text-rose-600 font-semibold px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 transition-colors';
+
+      updateInspectorValues(selectedBox);
+    }
+
+    function updateInspectorValues(box) {
+      propWidth.value = Math.round(box.width);
+      propHeight.value = Math.round(box.height);
+      propX.value = Math.round(box.x);
+      propY.value = Math.round(box.y);
+      propRotation.value = Math.round(box.rotation || 0);
+      propRotVal.textContent = `${Math.round(box.rotation || 0)}°`;
+      propSkew.value = Math.round(box.skew || 0);
+      propSkewVal.textContent = `${Math.round(box.skew || 0)}°`;
+      syncSliderFill(propRotation);
+      syncSliderFill(propSkew);
+    }
+
+    propWidth.addEventListener('input', (e) => {
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) {
+        const candidate = { ...b, width: Math.max(10, Number(e.target.value)) };
+        if (!checkCollisionWithOthers(candidate, b.id)) { b.width = candidate.width; render(); }
+      }
+    });
+    propHeight.addEventListener('input', (e) => {
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) {
+        const candidate = { ...b, height: Math.max(10, Number(e.target.value)) };
+        if (!checkCollisionWithOthers(candidate, b.id)) { b.height = candidate.height; render(); }
+      }
+    });
+    propX.addEventListener('input', (e) => {
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) {
+        const candidate = { ...b, x: Number(e.target.value) };
+        if (!checkCollisionWithOthers(candidate, b.id)) { b.x = candidate.x; render(); }
+      }
+    });
+    propY.addEventListener('input', (e) => {
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) {
+        const candidate = { ...b, y: Number(e.target.value) };
+        if (!checkCollisionWithOthers(candidate, b.id)) { b.y = candidate.y; render(); }
+      }
+    });
+    propSkew.addEventListener('input', (e) => {
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) {
+        const candidate = { ...b, skew: Number(e.target.value) };
+        if (!checkCollisionWithOthers(candidate, b.id)) {
+          b.skew = candidate.skew;
+          propSkewVal.textContent = `${b.skew}°`;
+          syncSliderFill(propSkew);
+          render();
+        }
+      }
+    });
+    propRotation.addEventListener('input', (e) => {
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) {
+        const candidate = { ...b, rotation: Number(e.target.value) };
+        if (!checkCollisionWithOthers(candidate, b.id)) {
+          b.rotation = candidate.rotation;
+          propRotVal.textContent = `${b.rotation}°`;
+          syncSliderFill(propRotation);
+          render();
+        }
+      }
+    });
+
+    styleColor.addEventListener('input', (e) => {
+      state.color = e.target.value;
+      document.querySelectorAll('.color-preset').forEach(b => b.classList.remove('swatch-active'));
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) b.color = state.color;
+      render();
+    });
+
+    document.querySelectorAll('.color-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.color = btn.dataset.color;
+        styleColor.value = state.color;
+        document.querySelectorAll('.color-preset').forEach(b => b.classList.remove('swatch-active'));
+        btn.classList.add('swatch-active');
+        const b = state.boxes.find(x => x.id === state.selectedId);
+        if (b) b.color = state.color;
+        render();
+      });
+    });
+
+    styleStroke.addEventListener('input', (e) => {
+      state.strokeWidth = Number(e.target.value);
+      strokeVal.textContent = `${state.strokeWidth}px`;
+      syncSliderFill(styleStroke);
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) b.strokeWidth = state.strokeWidth;
+      render();
+    });
+
+    styleOpacity.addEventListener('input', (e) => {
+      state.opacity = Number(e.target.value) / 100;
+      opacityVal.textContent = `${e.target.value}%`;
+      syncSliderFill(styleOpacity);
+      const b = state.boxes.find(x => x.id === state.selectedId);
+      if (b) b.opacity = state.opacity;
+      render();
+    });
+
+    btnAddBox.addEventListener('click', () => {
+      if (!state.image) {
+        showToast('Please load an image first');
+        return;
+      }
+      pushHistory();
+      const newBox = {
+        id: 'box_' + Date.now(),
+        x: Math.round(state.imageWidth * 0.5),
+        y: Math.round(state.imageHeight * 0.5),
+        width: Math.round(state.imageWidth * 0.18),
+        height: Math.round(state.imageHeight * 0.35),
+        skew: 0,
+        rotation: 0,
+        color: state.color,
+        strokeWidth: state.strokeWidth,
+        opacity: state.opacity
+      };
+      if (checkCollisionWithOthers(newBox, null)) {
+        newBox.x += 30;
+        newBox.y += 30;
+      }
+      state.boxes.push(newBox);
+      state.selectedId = newBox.id;
+      updateInspector();
+      triggerPulseRing(newBox);
+      render();
+      showToast('New rectangle added');
+    });
+
+    function duplicateSelected() {
+      const selectedBox = state.boxes.find(b => b.id === state.selectedId);
+      if (!selectedBox) return;
+      pushHistory();
+      const cloned = {
+        ...selectedBox,
+        id: 'box_' + Date.now(),
+        x: selectedBox.x + 35,
+        y: selectedBox.y + 35
+      };
+      if (checkCollisionWithOthers(cloned, null)) {
+        cloned.x += 40;
+        cloned.y += 40;
+      }
+      state.boxes.push(cloned);
+      state.selectedId = cloned.id;
+      updateInspector();
+      triggerPulseRing(cloned);
+      render();
+      showToast('Rectangle duplicated');
+    }
+    btnDuplicate.addEventListener('click', duplicateSelected);
+
+    function deleteSelected() {
+      if (!state.selectedId) return;
+      pushHistory();
+      state.boxes = state.boxes.filter(b => b.id !== state.selectedId);
+      state.selectedId = null;
+      updateInspector();
+      render();
+      showToast('Rectangle deleted');
+    }
+    btnDelete.addEventListener('click', deleteSelected);
+
+    btnClearAll.addEventListener('click', () => {
+      if (state.boxes.length === 0) return;
+      pushHistory();
+      state.boxes = [];
+      state.selectedId = null;
+      updateInspector();
+      render();
+      showToast('All rectangles cleared');
+    });
+
+    function setZoom(factor) {
+      const newZoom = Math.min(Math.max(0.1, state.zoom * factor), 5.0);
+      const rect = viewport.getBoundingClientRect();
+      const centerScreenX = rect.width / 2;
+      const centerScreenY = rect.height / 2;
+      state.panX = centerScreenX - (centerScreenX - state.panX) * (newZoom / state.zoom);
+      state.panY = centerScreenY - (centerScreenY - state.panY) * (newZoom / state.zoom);
+      state.zoom = newZoom;
+      render();
+    }
+
+    btnZoomIn.addEventListener('click', () => setZoom(1.2));
+    btnZoomOut.addEventListener('click', () => setZoom(0.8));
+    btnFit.addEventListener('click', fitImageToViewport);
+    btnResetView.addEventListener('click', () => {
+      state.zoom = 1.0;
+      state.panX = (canvas.width - state.imageWidth) / 2;
+      state.panY = (canvas.height - state.imageHeight) / 2;
+      render();
+    });
+
+    viewport.addEventListener('wheel', (e) => {
+      if (!state.image) return;
+      e.preventDefault();
+      hideContextMenu();
+      const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
+      const rect = canvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const newZoom = Math.min(Math.max(0.1, state.zoom * zoomFactor), 5.0);
+      state.panX = mouseX - (mouseX - state.panX) * (newZoom / state.zoom);
+      state.panY = mouseY - (mouseY - state.panY) * (newZoom / state.zoom);
+      state.zoom = newZoom;
+      scheduleRender();
+    }, { passive: false });
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (e.key === 'Escape') {
+        hideContextMenu();
+        state.selectedId = null;
+        updateInspector();
+        render();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        deleteSelected();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          btnRedo.click();
+        } else {
+          btnUndo.click();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault();
+        btnRedo.click();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        duplicateSelected();
+      } else if (e.key === 'v' || e.key === 'V') {
+        setTool('select');
+      } else if (e.key === 'p' || e.key === 'P') {
+        setTool('pencil');
+      } else if (e.key === 'r' || e.key === 'R') {
+        setTool('draw');
+      }
+    });
+
+    // Right-Click Context Menu Trigger
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (!state.image || state.tool === 'pencil') return;
+
+      const pt = screenToImage(e.clientX, e.clientY);
+      const hitBox = findBoxAt(pt);
+
+      if (hitBox) {
+        state.selectedId = hitBox.id;
+        updateInspector();
+        render();
+        showContextMenu(e.clientX, e.clientY, hitBox);
+      } else {
+        hideContextMenu();
+      }
+    });
+
+    // Export High-Resolution PNG with Background, Rectangles, and Pencil Drawings
+    btnExport.addEventListener('click', () => {
+      if (!state.image) {
+        showToast('Please upload an image first');
+        return;
+      }
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = state.imageWidth;
+      outCanvas.height = state.imageHeight;
+      const outCtx = outCanvas.getContext('2d');
+
+      // 1. Draw Image
+      outCtx.drawImage(state.image, 0, 0, state.imageWidth, state.imageHeight);
+
+      // 2. Draw Freehand Sketches
+      outCtx.lineCap = 'round';
+      outCtx.lineJoin = 'round';
+      for (const stroke of state.strokes) {
+        if (!stroke.points || stroke.points.length === 0) continue;
+        outCtx.beginPath();
+        outCtx.strokeStyle = stroke.color;
+        outCtx.lineWidth = stroke.width;
+        outCtx.moveTo(stroke.points[0].x, stroke.points[0].y);
+        for (let i = 1; i < stroke.points.length; i++) {
+          outCtx.lineTo(stroke.points[i].x, stroke.points[i].y);
+        }
+        outCtx.stroke();
+      }
+
+      // 3. Draw Rectangles
+      for (const box of state.boxes) {
+        const corners = getBoxCorners(box);
+        outCtx.save();
+        outCtx.beginPath();
+        outCtx.moveTo(corners[0].x, corners[0].y);
+        for (let i = 1; i < corners.length; i++) {
+          outCtx.lineTo(corners[i].x, corners[i].y);
+        }
+        outCtx.closePath();
+
+        const alpha = box.opacity !== undefined ? box.opacity : state.opacity;
+        outCtx.fillStyle = hexToRgba(box.color || state.color, alpha);
+        outCtx.fill();
+
+        outCtx.lineWidth = box.strokeWidth || state.strokeWidth;
+        outCtx.strokeStyle = box.color || state.color;
+        outCtx.lineJoin = 'miter';
+        outCtx.stroke();
+        drawPanelVChevron(outCtx, box, corners, 1);
+        outCtx.restore();
+      }
+
+      const link = document.createElement('a');
+      link.download = `roof-annotated-${Date.now()}.png`;
+      link.href = outCanvas.toDataURL('image/png');
+      link.click();
+      showToast('Annotated image exported with drawings and panels intact');
+    });
+
+    window.onload = () => {
+      syncAllSliders();
+      updateBrushPreview();
+      updateAutoGapUI();
+      updateModePill(state.tool);
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => updateModePill(state.tool));
+      }
+      resizeCanvas();
+    };
+  </script>
+</body>
+</html>
