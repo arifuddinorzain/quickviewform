@@ -14,6 +14,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
 
 <style>
 
@@ -2283,6 +2284,443 @@ body {
     }
 }
 
+/* =====================================================
+   MINIMALIST WEBSOCKET SCREEN CONTROL
+   ===================================================== */
+
+.header-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.prank-trigger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(23, 32, 51, 0.12);
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.prank-trigger-btn:hover {
+    background: #ffffff;
+    border-color: rgba(23, 32, 51, 0.25);
+    color: #172033;
+    transform: translateY(-1px);
+}
+
+.prank-trigger-btn.is-connected {
+    border-color: rgba(16, 185, 129, 0.45);
+    background: rgba(236, 253, 245, 0.9);
+    color: #065f46;
+}
+
+.prank-trigger-btn.is-connecting {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(255, 251, 235, 0.9);
+    color: #92400e;
+}
+
+.prank-trigger-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+}
+
+.prank-trigger-code[hidden] {
+    display: none;
+}
+
+.prank-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #94a3b8;
+    transition: background 0.2s ease;
+}
+
+.prank-dot.connecting {
+    background: #f59e0b;
+    animation: prankPulse 1s ease-in-out infinite;
+}
+
+.prank-dot.live {
+    background: #10b981;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+@keyframes prankPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+#prankOverlayCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 99990;
+    pointer-events: none;
+}
+
+body.prank-shake {
+    animation: prankShake 0.26s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes prankShake {
+    0%, 100% { transform: translate(0, 0); }
+    20% { transform: translate(-7px, 5px); }
+    40% { transform: translate(7px, -4px); }
+    60% { transform: translate(-5px, -3px); }
+    80% { transform: translate(4px, 3px); }
+}
+
+#prankPanel {
+    position: fixed;
+    top: 84px;
+    left: max(16px, calc(50% - 590px + 68px));
+    width: min(368px, calc(100vw - 32px));
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(23, 32, 51, 0.1);
+    border-radius: 18px;
+    padding: 12px;
+    box-shadow: 0 18px 45px rgba(23, 32, 51, 0.14);
+    z-index: 99995;
+    color: #172033;
+}
+
+#prankPanel[hidden] {
+    display: none;
+}
+
+.prank-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.prank-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+}
+
+.prank-status-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #64748b;
+}
+
+.prank-status-pill.connecting {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.prank-status-pill.live {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.prank-close-btn {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 14px;
+    line-height: 1;
+    padding: 4px 6px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.prank-close-btn:hover {
+    background: #f1f5f9;
+    color: #172033;
+}
+
+.prank-room-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 8px;
+}
+
+.prank-room-input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    border-radius: 10px;
+    padding: 6px 10px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.28em;
+    text-align: center;
+    color: #172033;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    outline: none;
+}
+
+.prank-room-input:focus {
+    border-color: #172033;
+    background: #ffffff;
+}
+
+.prank-icon-btn {
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    border-radius: 9px;
+    width: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease;
+}
+
+.prank-icon-btn:hover {
+    background: #f1f5f9;
+}
+
+.prank-connect-btn {
+    border: none;
+    background: #172033;
+    color: #ffffff;
+    border-radius: 9px;
+    padding: 0 11px;
+    height: 30px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease;
+}
+
+.prank-connect-btn:hover {
+    background: #2b3850;
+}
+
+.prank-mode-row,
+.prank-tools-row {
+    display: grid;
+    gap: 5px;
+    margin-bottom: 8px;
+}
+
+.prank-mode-row {
+    grid-template-columns: 1fr 1fr;
+    background: #f1f5f9;
+    padding: 3px;
+    border-radius: 10px;
+}
+
+.prank-tools-row {
+    grid-template-columns: repeat(4, 1fr);
+}
+
+.prank-seg-btn,
+.prank-tool-btn {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    padding: 6px 4px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.prank-tool-btn {
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+}
+
+.prank-seg-btn.active,
+.prank-tool-btn.active {
+    background: #172033;
+    color: #ffffff;
+    border-color: #172033;
+}
+
+.prank-color-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 4px 6px;
+    background: #f8fafc;
+    border-radius: 9px;
+}
+
+.prank-color-row[hidden] {
+    display: none;
+}
+
+.prank-stickman-dock {
+    margin-bottom: 8px;
+}
+
+.prank-stickman-dock[hidden] {
+    display: none;
+}
+
+.prank-stickman-handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 11px;
+    border: 1.5px dashed #94a3b8;
+    background: linear-gradient(135deg, #f8fafc, #eef2ff);
+    color: #172033;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    transition: all 0.15s ease;
+}
+
+.prank-stickman-handle:hover {
+    border-color: #172033;
+    background: #eef2ff;
+    transform: translateY(-1px);
+}
+
+.prank-stickman-handle:active {
+    cursor: grabbing;
+}
+
+#prankStickmanGhost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 99999;
+    pointer-events: none;
+    transform: translate(-50%, -80%) rotate(-8deg);
+    filter: drop-shadow(0 6px 10px rgba(23, 32, 51, 0.25));
+}
+
+#prankStickmanGhost[hidden] {
+    display: none;
+}
+
+.prank-color-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.15);
+    cursor: pointer;
+    padding: 0;
+    font-size: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #ffffff;
+    transition: transform 0.15s ease;
+}
+
+.prank-color-dot.active {
+    transform: scale(1.18);
+    box-shadow: 0 0 0 2px #172033;
+}
+
+.prank-pad-wrap {
+    position: relative;
+    border-radius: 12px;
+    border: 1px dashed #cbd5e1;
+    background-color: #f8fafc;
+    background-image:
+        radial-gradient(rgba(23, 32, 51, 0.09) 1px, transparent 1px);
+    background-size: 14px 14px;
+    overflow: hidden;
+    margin-bottom: 8px;
+}
+
+#prankPadCanvas {
+    display: block;
+    width: 100%;
+    height: 162px;
+    cursor: crosshair;
+    touch-action: none;
+}
+
+.prank-pad-hint {
+    position: absolute;
+    left: 8px;
+    bottom: 6px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #64748b;
+    background: rgba(255, 255, 255, 0.78);
+    padding: 2px 6px;
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+.prank-footer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.prank-mini-btn {
+    flex: 1;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #334155;
+    border-radius: 8px;
+    height: 28px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.prank-mini-btn:hover {
+    background: #f1f5f9;
+}
+
+.prank-receive-note {
+    font-size: 11px;
+    line-height: 1.45;
+    color: #64748b;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 9px 10px;
+    margin-bottom: 8px;
+}
+
 </style>
 
 </head>
@@ -2290,6 +2728,94 @@ body {
 <body>
 
 <canvas id="fluid-bg" aria-hidden="true"></canvas>
+<canvas id="prankOverlayCanvas" aria-hidden="true"></canvas>
+
+<div id="prankStickmanGhost" hidden aria-hidden="true">
+    <svg width="36" height="48" viewBox="0 0 26 34" fill="none" stroke="#172033" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="13" cy="6" r="4" fill="#ffffff"/>
+        <path d="M13 10v11M5 12l8 3 8-3M13 21l-5 10M13 21l5 10"/>
+    </svg>
+</div>
+
+<div id="prankPanel" hidden role="dialog" aria-label="Screen Control">
+    <div class="prank-head">
+        <div class="prank-head-left">
+            <span>Screen Link</span>
+            <span class="prank-status-pill" id="prankStatusText">Offline</span>
+        </div>
+        <button type="button" class="prank-close-btn" id="prankCloseBtn" aria-label="Close">✕</button>
+    </div>
+
+    <div class="prank-room-row">
+        <input
+            type="text"
+            id="prankRoomInput"
+            class="prank-room-input"
+            placeholder="0000"
+            maxlength="4"
+            inputmode="numeric"
+            pattern="[0-9]{4}"
+            spellcheck="false"
+            autocomplete="off"
+        >
+        <button type="button" class="prank-icon-btn" id="prankRandomBtn" title="New 4-digit code">🎲</button>
+        <button type="button" class="prank-icon-btn" id="prankCopyBtn" title="Copy friend link">🔗</button>
+        <button type="button" class="prank-connect-btn" id="prankConnectBtn">Connect</button>
+    </div>
+
+    <div class="prank-mode-row">
+        <button type="button" class="prank-seg-btn active" id="prankModeControl">🎯 Control</button>
+        <button type="button" class="prank-seg-btn" id="prankModeReceive">📺 My Screen</button>
+    </div>
+
+    <div id="prankControllerSection">
+        <div class="prank-tools-row">
+            <button type="button" class="prank-tool-btn active" data-prank-tool="smash">🔨 Smash</button>
+            <button type="button" class="prank-tool-btn" data-prank-tool="paint">🎨 Paint</button>
+            <button type="button" class="prank-tool-btn" data-prank-tool="scratch">🐾 Scratch</button>
+            <button type="button" class="prank-tool-btn" data-prank-tool="stickman">🕺 Stickman</button>
+        </div>
+
+        <div class="prank-stickman-dock" id="prankStickmanDock" hidden>
+            <div class="prank-stickman-handle" id="prankStickmanHandle" title="Drag onto your screen or onto the pad!">
+                <svg width="24" height="30" viewBox="0 0 26 34" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="13" cy="6" r="4"/>
+                    <path d="M13 10v11M6 15l7-2 7 2M13 21l-5 10M13 21l5 10"/>
+                </svg>
+                <span>Drag Stickman onto Desktop or Pad</span>
+            </div>
+        </div>
+
+        <div class="prank-color-row" id="prankColorRow" hidden>
+            <button type="button" class="prank-color-dot active" data-paint-color="random" title="Random color">🎲</button>
+            <button type="button" class="prank-color-dot" data-paint-color="#ef4444" style="background:#ef4444" title="Red"></button>
+            <button type="button" class="prank-color-dot" data-paint-color="#3b82f6" style="background:#3b82f6" title="Blue"></button>
+            <button type="button" class="prank-color-dot" data-paint-color="#f59e0b" style="background:#f59e0b" title="Amber"></button>
+            <button type="button" class="prank-color-dot" data-paint-color="#10b981" style="background:#10b981" title="Emerald"></button>
+            <button type="button" class="prank-color-dot" data-paint-color="#a855f7" style="background:#a855f7" title="Purple"></button>
+        </div>
+
+        <div class="prank-pad-wrap">
+            <canvas id="prankPadCanvas"></canvas>
+            <div class="prank-pad-hint" id="prankPadHint">Click or tap pad to smash friend's screen</div>
+        </div>
+
+        <div class="prank-footer-row">
+            <button type="button" class="prank-mini-btn" id="prankRandomHitBtn">⚡ Random Hit</button>
+            <button type="button" class="prank-mini-btn" id="prankClearBtn">🧹 Clear</button>
+            <button type="button" class="prank-icon-btn" id="prankSoundToggle" title="Toggle sound" style="height:28px;width:28px;">🔊</button>
+        </div>
+    </div>
+
+    <div id="prankReceiveSection" hidden>
+        <div class="prank-receive-note">
+            Share your 4-digit code or 🔗 link with a friend. When they connect and attack, cracks, paint, and scratches appear live on this screen.
+        </div>
+        <div class="prank-footer-row">
+            <button type="button" class="prank-mini-btn" id="prankClearLocalBtn">🧹 Clear Screen</button>
+        </div>
+    </div>
+</div>
 
 <div id="introOverlay" role="dialog" aria-label="Welcome Drafter">
     <div class="intro-grid" aria-hidden="true"></div>
@@ -2335,9 +2861,22 @@ body {
 
     <div>
 
-        <h1>
-            Solar Project Quick View
-        </h1>
+        <div class="header-title-row">
+            <h1>
+                Solar Project Quick View
+            </h1>
+            <button
+                type="button"
+                id="prankTriggerBtn"
+                class="prank-trigger-btn"
+                title="Screen Control (WebSocket)"
+                aria-label="Open Screen Control"
+            >
+                <span class="prank-dot" id="prankStatusDot"></span>
+                <span>⚡</span>
+                <span class="prank-trigger-code" id="prankTriggerCode" hidden></span>
+            </button>
+        </div>
 
         <p>
             Excel information, calculator & engineering unit converter. By Arif
@@ -8419,6 +8958,7 @@ convertUnit();
 </script>
 
 <script src="./webgl-fluid.js"></script>
+<script src="./screen-prank.js"></script>
 
 <script>
 (function () {

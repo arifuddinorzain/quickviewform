@@ -1,0 +1,1789 @@
+"use strict";
+
+(function () {
+  const BROKERS = [
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt"
+  ];
+
+  const PAINT_COLORS = [
+    "#ef4444",
+    "#3b82f6",
+    "#f59e0b",
+    "#10b981",
+    "#a855f7",
+    "#ec4899"
+  ];
+
+  const clientId = "qvf_" + Math.random().toString(36).slice(2, 10);
+
+  // DOM references
+  const triggerBtn = document.getElementById("prankTriggerBtn");
+  const statusDot = document.getElementById("prankStatusDot");
+  const triggerCode = document.getElementById("prankTriggerCode");
+  const panel = document.getElementById("prankPanel");
+  const closeBtn = document.getElementById("prankCloseBtn");
+  const statusText = document.getElementById("prankStatusText");
+  const roomInput = document.getElementById("prankRoomInput");
+  const randomBtn = document.getElementById("prankRandomBtn");
+  const copyBtn = document.getElementById("prankCopyBtn");
+  const connectBtn = document.getElementById("prankConnectBtn");
+  const modeControlBtn = document.getElementById("prankModeControl");
+  const modeReceiveBtn = document.getElementById("prankModeReceive");
+  const controllerSection = document.getElementById("prankControllerSection");
+  const receiveSection = document.getElementById("prankReceiveSection");
+  const toolButtons = Array.from(document.querySelectorAll("[data-prank-tool]"));
+  const colorRow = document.getElementById("prankColorRow");
+  const colorDots = Array.from(document.querySelectorAll("[data-paint-color]"));
+  const padCanvas = document.getElementById("prankPadCanvas");
+  const padHint = document.getElementById("prankPadHint");
+  const randomHitBtn = document.getElementById("prankRandomHitBtn");
+  const clearBtn = document.getElementById("prankClearBtn");
+  const clearLocalBtn = document.getElementById("prankClearLocalBtn");
+  const soundToggleBtn = document.getElementById("prankSoundToggle");
+  const overlayCanvas = document.getElementById("prankOverlayCanvas");
+  const stickmanDock = document.getElementById("prankStickmanDock");
+  const stickmanHandle = document.getElementById("prankStickmanHandle");
+  const stickmanGhost = document.getElementById("prankStickmanGhost");
+
+  if (!triggerBtn || !panel || !overlayCanvas) return;
+
+  // Offscreen static decal canvas + active particle overlay
+  const decalCanvas = document.createElement("canvas");
+  const decalCtx = decalCanvas.getContext("2d");
+  const overlayCtx = overlayCanvas.getContext("2d");
+  const padCtx = padCanvas ? padCanvas.getContext("2d") : null;
+
+  const state = {
+    connected: false,
+    connecting: false,
+    roomCode: "",
+    role: "receive", // "control" | "receive"
+    tool: "smash",   // "smash" | "paint" | "scratch"
+    paintColor: "random",
+    soundEnabled: true,
+    brokerIndex: 0,
+    mqttClient: null,
+    bc: null,
+    peers: new Map(),
+    heartbeatTimer: null,
+    presenceTimer: null,
+    fallbackTimer: null,
+    particles: [],
+    drips: [],
+    flashes: [],
+    stickmen: [],
+    animating: false,
+    draggingStickman: false,
+    padDown: false,
+    padLast: null,
+    lastScratchSent: 0,
+    lastPaintSent: 0,
+    seenMsgIds: new Set()
+  };
+
+  // Seeded PRNG so cracks/splats stay consistent if needed
+  function makeRng(seed) {
+    let s = (seed >>> 0) || 1;
+    return function () {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  function generateFourDigits() {
+    return String(Math.floor(Math.random() * 10000)).padStart(4, "0");
+  }
+
+  function normalizeRoomCode(raw) {
+    return String(raw || "").replace(/\D+/g, "").slice(0, 4);
+  }
+
+  function resizeOverlay() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (overlayCanvas.width !== Math.floor(w * dpr) || overlayCanvas.height !== Math.floor(h * dpr)) {
+      // Preserve existing decals on resize
+      const prev = document.createElement("canvas");
+      prev.width = decalCanvas.width;
+      prev.height = decalCanvas.height;
+      if (prev.width > 0 && prev.height > 0) {
+        prev.getContext("2d").drawImage(decalCanvas, 0, 0);
+      }
+
+      overlayCanvas.width = Math.floor(w * dpr);
+      overlayCanvas.height = Math.floor(h * dpr);
+      decalCanvas.width = overlayCanvas.width;
+      decalCanvas.height = overlayCanvas.height;
+
+      overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      decalCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (prev.width > 0 && prev.height > 0) {
+        decalCtx.drawImage(prev, 0, 0, w, h);
+      }
+      renderFrameOnce();
+    }
+  }
+
+  function resizePad() {
+    if (!padCanvas || !padCtx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = padCanvas.getBoundingClientRect();
+    const w = Math.max(240, Math.round(rect.width || 276));
+    const h = Math.max(140, Math.round(rect.height || 168));
+    if (padCanvas.width !== Math.floor(w * dpr) || padCanvas.height !== Math.floor(h * dpr)) {
+      padCanvas.width = Math.floor(w * dpr);
+      padCanvas.height = Math.floor(h * dpr);
+      padCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+  }
+
+  window.addEventListener("resize", () => {
+    resizeOverlay();
+    resizePad();
+  });
+  resizeOverlay();
+
+  // Procedural Web Audio SFX (zero external files)
+  let audioCtx = null;
+  function getAudio() {
+    if (!state.soundEnabled) return null;
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playSound(type) {
+    try {
+      const ctx = getAudio();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      if (type === "smash") {
+        // Heavy punch impact thud
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+        g.gain.setValueAtTime(0.36, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.19);
+
+        // Primary crystalline glass shatter burst
+        const bufSize = Math.floor(ctx.sampleRate * 0.42);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          const env = Math.exp(-i / (ctx.sampleRate * 0.085));
+          const crackle = Math.random() > 0.88 ? 1.5 : 0.75;
+          data[i] = (Math.random() * 2 - 1) * env * crackle;
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = 2800;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.28, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        noise.connect(hp).connect(ng).connect(ctx.destination);
+        noise.start(now);
+
+        // High glass shard tinkle harmonics
+        [3420, 4890, 6150].forEach((freq, idx) => {
+          const tOsc = ctx.createOscillator();
+          const tg = ctx.createGain();
+          tOsc.type = "triangle";
+          tOsc.frequency.setValueAtTime(freq + Math.random() * 320, now + idx * 0.025);
+          tg.gain.setValueAtTime(0.045, now + idx * 0.025);
+          tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.18 + idx * 0.05);
+          tOsc.connect(tg).connect(ctx.destination);
+          tOsc.start(now + idx * 0.025);
+          tOsc.stop(now + 0.24 + idx * 0.05);
+        });
+      } else if (type === "paint") {
+        // Liquid splosh impact thump
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(280, now);
+        osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+
+        // Wet splatter burst
+        const bufSize = Math.floor(ctx.sampleRate * 0.14);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.035));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(1100, now);
+        bp.frequency.exponentialRampToValueAtTime(520, now + 0.12);
+        bp.Q.value = 1.4;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.16, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        noise.connect(bp).connect(ng).connect(ctx.destination);
+        noise.start(now);
+      } else if (type === "scratch") {
+        const bufSize = Math.floor(ctx.sampleRate * 0.045);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.015));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.value = 4200;
+        bp.Q.value = 2.5;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+        noise.connect(bp).connect(g).connect(ctx.destination);
+        noise.start(now);
+      }
+    } catch (_) {
+      // Ignore audio restrictions
+    }
+  }
+
+  // Drawing helpers (work on any ctx: full-screen decalCtx or mini padCtx)
+  function drawSmashOn(ctx, x, y, scale, seed) {
+    const rand = makeRng(seed);
+    ctx.save();
+
+    // 1) Irregular radial fracture rays (mix of short dense cracks & long stress lines)
+    const rays = 16 + Math.floor(rand() * 7);
+    const angles = [];
+    for (let i = 0; i < rays; i++) {
+      angles.push((i / rays) * Math.PI * 2 + (rand() - 0.5) * 0.26);
+    }
+    angles.sort((a, b) => a - b);
+
+    const ringRadii = [18 * scale, 42 * scale, 78 * scale, 128 * scale];
+    const ringNodes = ringRadii.map(() => []);
+    const crackPaths = [];
+
+    angles.forEach((baseAngle, rayIdx) => {
+      const isLongStress = rayIdx % 3 === 0 || rand() > 0.65;
+      const totalLen = (isLongStress ? 220 + rand() * 190 : 85 + rand() * 95) * scale;
+      const segs = isLongStress ? 8 : 5;
+      let cx = x;
+      let cy = y;
+      let ang = baseAngle;
+      const pts = [{ x: cx, y: cy }];
+
+      for (let s = 0; s < segs; s++) {
+        const progress = (s + 1) / segs;
+        ang += (rand() - 0.5) * (s < 2 ? 0.22 : 0.42);
+        const segLen = (totalLen / segs) * (0.75 + rand() * 0.5);
+        cx += Math.cos(ang) * segLen;
+        cy += Math.sin(ang) * segLen;
+        pts.push({ x: cx, y: cy });
+
+        // Sample nodes near concentric fracture ring zones
+        const dist = Math.hypot(cx - x, cy - y);
+        ringRadii.forEach((targetR, rIdx) => {
+          if (Math.abs(dist - targetR) < 22 * scale && ringNodes[rIdx].length <= rayIdx) {
+            ringNodes[rIdx].push({ x: cx, y: cy, a: Math.atan2(cy - y, cx - x) });
+          }
+        });
+
+        // Secondary & tertiary splinter branches
+        if (s >= 1 && s <= segs - 2 && rand() > 0.45) {
+          const branchPts = [{ x: cx, y: cy }];
+          let bx = cx;
+          let by = cy;
+          let ba = ang + (rand() > 0.5 ? 0.42 : -0.42) + (rand() - 0.5) * 0.25;
+          const bSegs = 2 + Math.floor(rand() * 2);
+          for (let bs = 0; bs < bSegs; bs++) {
+            ba += (rand() - 0.5) * 0.35;
+            const bl = (22 + rand() * 34) * scale * (1 - progress * 0.35);
+            bx += Math.cos(ba) * bl;
+            by += Math.sin(ba) * bl;
+            branchPts.push({ x: bx, y: by });
+          }
+          crackPaths.push({ pts: branchPts, width: Math.max(0.55, (1.25 - progress * 0.55) * scale), faint: true });
+        }
+      }
+
+      crackPaths.push({ pts, width: (isLongStress ? 2.1 : 1.55) * scale, faint: false });
+    });
+
+    // 2) Tilted shattered-glass pane facets between inner rings (refraction & reflection)
+    for (let r = 0; r < ringNodes.length - 1; r++) {
+      const inner = ringNodes[r];
+      const outer = ringNodes[r + 1];
+      if (inner.length < 4 || outer.length < 4) continue;
+      const count = Math.min(inner.length, outer.length);
+      for (let i = 0; i < count; i++) {
+        if (rand() > 0.58) continue;
+        const a1 = inner[i];
+        const a2 = inner[(i + 1) % inner.length];
+        const b2 = outer[(i + 1) % outer.length];
+        const b1 = outer[i];
+
+        ctx.beginPath();
+        ctx.moveTo(a1.x, a1.y);
+        ctx.lineTo(a2.x, a2.y);
+        ctx.lineTo(b2.x, b2.y);
+        ctx.lineTo(b1.x, b1.y);
+        ctx.closePath();
+
+        const tone = rand();
+        if (tone < 0.45) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.12 + rand() * 0.22).toFixed(2)})`;
+        } else if (tone < 0.8) {
+          ctx.fillStyle = `rgba(186, 230, 253, ${(0.1 + rand() * 0.16).toFixed(2)})`;
+        } else {
+          ctx.fillStyle = `rgba(15, 23, 42, ${(0.05 + rand() * 0.08).toFixed(2)})`;
+        }
+        ctx.fill();
+      }
+    }
+
+    // 3) Jagged concentric spiderweb cross-fractures
+    ringNodes.forEach((pts, rIdx) => {
+      if (pts.length < 3) return;
+      pts.sort((a, b) => a.a - b.a);
+      for (let i = 0; i < pts.length; i++) {
+        if (rand() > 0.78) continue;
+        const p1 = pts[i];
+        const p2 = pts[(i + 1) % pts.length];
+        const w = Math.max(0.6, (1.5 - rIdx * 0.25) * scale);
+
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.lineWidth = Math.max(0.45, w * 0.52);
+        ctx.beginPath();
+        ctx.moveTo(p1.x + 0.9 * scale, p1.y + 0.9 * scale);
+        ctx.lineTo(p2.x + 0.9 * scale, p2.y + 0.9 * scale);
+        ctx.stroke();
+      }
+    });
+
+    // 4) Double-edge refracted crack lines (shadow groove + bright specular highlight)
+    crackPaths.forEach(({ pts, width, faint }) => {
+      // Dark crack shadow
+      ctx.strokeStyle = faint ? "rgba(15, 23, 42, 0.58)" : "rgba(15, 23, 42, 0.84)";
+      ctx.lineWidth = width;
+      ctx.lineJoin = "miter";
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
+
+      // White/ice-blue glass edge highlight
+      ctx.strokeStyle = faint ? "rgba(255, 255, 255, 0.72)" : "rgba(248, 250, 252, 0.95)";
+      ctx.lineWidth = Math.max(0.45, width * 0.48);
+      ctx.beginPath();
+      pts.forEach((p, idx) =>
+        idx === 0
+          ? ctx.moveTo(p.x + 1.0 * scale, p.y + 0.8 * scale)
+          : ctx.lineTo(p.x + 1.0 * scale, p.y + 0.8 * scale)
+      );
+      ctx.stroke();
+    });
+
+    // 5) Subtle LCD dead-pixel ink core & RGB hairline glitch near impact
+    const glitchLines = 4;
+    for (let g = 0; g < glitchLines; g++) {
+      const gy = y + (rand() - 0.5) * 32 * scale;
+      const gw = (34 + rand() * 75) * scale;
+      const gx = x - gw * (0.25 + rand() * 0.5);
+      const colors = ["rgba(0, 255, 255, 0.55)", "rgba(255, 0, 128, 0.5)", "rgba(15, 23, 42, 0.75)"];
+      ctx.fillStyle = colors[g % colors.length];
+      ctx.fillRect(gx, gy, gw, Math.max(0.9, 1.4 * scale));
+    }
+
+    // Pulverized white-frost impact ring + dark damaged LCD pit
+    const frostGrad = ctx.createRadialGradient(x, y, 2 * scale, x, y, 26 * scale);
+    frostGrad.addColorStop(0, "rgba(255, 255, 255, 0.96)");
+    frostGrad.addColorStop(0.35, "rgba(241, 245, 249, 0.82)");
+    frostGrad.addColorStop(0.7, "rgba(203, 213, 225, 0.35)");
+    frostGrad.addColorStop(1, "rgba(15, 23, 42, 0)");
+    ctx.fillStyle = frostGrad;
+    ctx.beginPath();
+    ctx.arc(x, y, 26 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small jagged black LCD bruise at impact center
+    ctx.fillStyle = "rgba(10, 14, 23, 0.85)";
+    ctx.beginPath();
+    const pitPts = 9;
+    for (let i = 0; i < pitPts; i++) {
+      const pa = (i / pitPts) * Math.PI * 2;
+      const pr = (3.5 + rand() * 5.2) * scale;
+      const px = x + Math.cos(pa) * pr;
+      const py = y + Math.sin(pa) * pr;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Tiny bright micro-splinters clustered around crater
+    for (let m = 0; m < 18; m++) {
+      const ma = rand() * Math.PI * 2;
+      const md = (5 + rand() * 24) * scale;
+      const mx = x + Math.cos(ma) * md;
+      const my = y + Math.sin(ma) * md;
+      ctx.fillStyle = m % 2 === 0 ? "rgba(255, 255, 255, 0.92)" : "rgba(15, 23, 42, 0.65)";
+      ctx.fillRect(mx, my, Math.max(1, 2.2 * scale), Math.max(1, 1.4 * scale));
+    }
+
+    ctx.restore();
+  }
+
+  function drawPaintOn(ctx, x, y, color, radius, seed) {
+    const rand = makeRng(seed);
+    ctx.save();
+
+    // Smooth organic splash contour using quadratic curves
+    const ptsCount = 26;
+    const pts = [];
+    for (let i = 0; i < ptsCount; i++) {
+      const a = (i / ptsCount) * Math.PI * 2;
+      const wave = 0.72 + rand() * 0.56 + (i % 3 === 0 ? rand() * 0.35 : 0);
+      const r = radius * wave;
+      pts.push({ x: x + Math.cos(a) * r, y: y + Math.sin(a) * r });
+    }
+
+    ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
+    ctx.shadowBlur = Math.max(4, radius * 0.22);
+    ctx.shadowOffsetY = Math.max(1, radius * 0.06);
+    ctx.fillStyle = color;
+
+    ctx.beginPath();
+    const firstMidX = (pts[ptsCount - 1].x + pts[0].x) * 0.5;
+    const firstMidY = (pts[ptsCount - 1].y + pts[0].y) * 0.5;
+    ctx.moveTo(firstMidX, firstMidY);
+    for (let i = 0; i < ptsCount; i++) {
+      const next = pts[(i + 1) % ptsCount];
+      const mx = (pts[i].x + next.x) * 0.5;
+      const my = (pts[i].y + next.y) * 0.5;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Radial high-velocity splash arms & teardrop satellites
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    const arms = 10 + Math.floor(rand() * 7);
+    for (let i = 0; i < arms; i++) {
+      const a = (i / arms) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+      const armLen = radius * (1.25 + rand() * 1.45);
+      const baseW = radius * (0.1 + rand() * 0.14);
+      const tipR = radius * (0.07 + rand() * 0.11);
+
+      const perpX = -Math.sin(a);
+      const perpY = Math.cos(a);
+      const sx = x + Math.cos(a) * (radius * 0.55);
+      const sy = y + Math.sin(a) * (radius * 0.55);
+      const ex = x + Math.cos(a) * armLen;
+      const ey = y + Math.sin(a) * armLen;
+      const ctrlDist = radius * (0.85 + rand() * 0.45);
+      const cx = x + Math.cos(a + (rand() - 0.5) * 0.12) * ctrlDist;
+      const cy = y + Math.sin(a + (rand() - 0.5) * 0.12) * ctrlDist;
+
+      ctx.beginPath();
+      ctx.moveTo(sx + perpX * baseW, sy + perpY * baseW);
+      ctx.quadraticCurveTo(cx + perpX * (baseW * 0.25), cy + perpY * (baseW * 0.25), ex, ey);
+      ctx.quadraticCurveTo(cx - perpX * (baseW * 0.25), cy - perpY * (baseW * 0.25), sx - perpX * baseW, sy - perpY * baseW);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bulbous tip & detached micro-droplets flying along the splash ray
+      ctx.beginPath();
+      ctx.arc(ex, ey, tipR, 0, Math.PI * 2);
+      ctx.fill();
+
+      const extraDrops = 1 + Math.floor(rand() * 3);
+      for (let d = 0; d < extraDrops; d++) {
+        const dd = armLen + radius * (0.18 + d * 0.28 + rand() * 0.35);
+        const da = a + (rand() - 0.5) * 0.14;
+        const dr = radius * (0.04 + rand() * 0.09);
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(da) * dd, y + Math.sin(da) * dd, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Subtle 3D wet paint depth gradient (thick glossy center, slightly deeper edge)
+    const depthGrad = ctx.createRadialGradient(
+      x - radius * 0.2,
+      y - radius * 0.2,
+      radius * 0.1,
+      x,
+      y,
+      radius * 1.15
+    );
+    depthGrad.addColorStop(0, "rgba(255, 255, 255, 0.22)");
+    depthGrad.addColorStop(0.65, "rgba(255, 255, 255, 0)");
+    depthGrad.addColorStop(1, "rgba(15, 23, 42, 0.16)");
+    ctx.fillStyle = depthGrad;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp wet-gloss specular ridges
+    ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
+    ctx.beginPath();
+    ctx.ellipse(
+      x - radius * 0.28,
+      y - radius * 0.3,
+      radius * 0.26,
+      radius * 0.1,
+      -Math.PI / 4,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.36)";
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.45, y - radius * 0.05, Math.max(1.2, radius * 0.065), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawScratchOn(ctx, x1, y1, x2, y2, scale, seed) {
+    const rand = makeRng(seed);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+
+    ctx.save();
+    ctx.lineCap = "round";
+
+    // 3-claw parallel scratch marks
+    const offsets = [-6 * scale, 0, 6 * scale];
+    offsets.forEach((off, idx) => {
+      const j1 = (rand() - 0.5) * 2.5 * scale;
+      const j2 = (rand() - 0.5) * 2.5 * scale;
+      const ax = x1 + nx * (off + j1);
+      const ay = y1 + ny * (off + j1);
+      const bx = x2 + nx * (off + j2);
+      const by = y2 + ny * (off + j2);
+      const mx = (ax + bx) * 0.5 + nx * (rand() - 0.5) * 3 * scale;
+      const my = (ay + by) * 0.5 + ny * (rand() - 0.5) * 3 * scale;
+
+      const w = (idx === 1 ? 3.2 : 2.1) * scale;
+
+      // Dark etched groove
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.78)";
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo(mx, my, bx, by);
+      ctx.stroke();
+
+      // Sharp metallic/glass catchlight
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+      ctx.lineWidth = Math.max(0.7, w * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(ax + 1 * scale, ay + 1 * scale);
+      ctx.quadraticCurveTo(mx + 1 * scale, my + 1 * scale, bx + 1 * scale, by + 1 * scale);
+      ctx.stroke();
+    });
+
+    ctx.restore();
+  }
+
+  // Trigger incoming attack on this screen
+  function applySmashEffect(nx, ny, seed) {
+    resizeOverlay();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const x = nx * w;
+    const y = ny * h;
+    const rand = makeRng(seed);
+
+    drawSmashOn(decalCtx, x, y, 1, seed);
+
+    // Impact flash + 3D flying glass shards
+    state.flashes.push({ x, y, r: 8, maxR: 185, alpha: 0.95 });
+    for (let i = 0; i < 28; i++) {
+      const ang = rand() * Math.PI * 2;
+      const spd = 2.8 + rand() * 11;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 4.2,
+        size: 5 + rand() * 13,
+        skew: 0.4 + rand() * 0.7,
+        rot: rand() * Math.PI * 2,
+        vrot: (rand() - 0.5) * 0.34,
+        alpha: 0.98,
+        kind: "shard"
+      });
+    }
+
+    document.body.classList.remove("prank-shake");
+    void document.body.offsetWidth;
+    document.body.classList.add("prank-shake");
+    setTimeout(() => document.body.classList.remove("prank-shake"), 280);
+
+    playSound("smash");
+    startAnimLoop();
+  }
+
+  function applyPaintEffect(nx, ny, color, size, seed) {
+    resizeOverlay();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const x = nx * w;
+    const y = ny * h;
+    const rand = makeRng(seed);
+    const radius = size || (30 + rand() * 26);
+
+    drawPaintOn(decalCtx, x, y, color, radius, seed);
+
+    // High-velocity flying paint droplets that splat onto the glass
+    const flyCount = 20;
+    for (let i = 0; i < flyCount; i++) {
+      const ang = rand() * Math.PI * 2;
+      const spd = 4 + rand() * 11.5;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 2.2,
+        size: 2.5 + rand() * 5.5,
+        color,
+        alpha: 0.96,
+        life: 10 + Math.floor(rand() * 14),
+        kind: "paint"
+      });
+    }
+
+    // Spawn 4-6 glossy gravity paint drips
+    const dripCount = 4 + Math.floor(rand() * 3);
+    for (let i = 0; i < dripCount; i++) {
+      state.drips.push({
+        x: x + (rand() - 0.5) * radius * 1.15,
+        y: y + radius * (0.25 + rand() * 0.45),
+        color,
+        width: 3.5 + rand() * 5,
+        vy: 0.55 + rand() * 1.1,
+        life: 75 + rand() * 135
+      });
+    }
+
+    playSound("paint");
+    startAnimLoop();
+  }
+
+  function applyScratchEffect(nx1, ny1, nx2, ny2, seed) {
+    resizeOverlay();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const x1 = nx1 * w;
+    const y1 = ny1 * h;
+    const x2 = nx2 * w;
+    const y2 = ny2 * h;
+    const rand = makeRng(seed);
+
+    drawScratchOn(decalCtx, x1, y1, x2, y2, 1, seed);
+
+    for (let i = 0; i < 4; i++) {
+      state.particles.push({
+        x: x2,
+        y: y2,
+        vx: (rand() - 0.5) * 5,
+        vy: (rand() - 0.5) * 5 - 1,
+        size: 1.5 + rand() * 2.5,
+        alpha: 0.95,
+        kind: "spark"
+      });
+    }
+
+    playSound("scratch");
+    startAnimLoop();
+  }
+
+  function spawnStickman(nx, ny, seed) {
+    resizeOverlay();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const rand = makeRng(seed || Math.floor(Math.random() * 1e9));
+    const accent = PAINT_COLORS[Math.floor(rand() * PAINT_COLORS.length)];
+    const x = Math.max(26, Math.min(w - 26, nx * w));
+    const y = Math.max(40, Math.min(h - 14, ny * h));
+    const dir = rand() > 0.5 ? 1 : -1;
+
+    state.stickmen.push({
+      x,
+      y,
+      vx: dir * (1.2 + rand() * 1.4),
+      vy: 0,
+      dir,
+      action: y < h - 22 ? "fall" : "walk",
+      timer: 70 + Math.floor(rand() * 90),
+      phase: rand() * Math.PI * 2,
+      rot: 0,
+      squash: 1,
+      accent
+    });
+
+    if (state.stickmen.length > 8) {
+      state.stickmen.shift();
+    }
+
+    playSound("paint");
+    startAnimLoop();
+  }
+
+  function updateStickman(sm, w, h) {
+    const floorY = h - 14;
+    sm.squash += (1 - sm.squash) * 0.22;
+
+    if (sm.action === "fall" || sm.action === "jump" || sm.action === "flip" || sm.y < floorY - 0.5) {
+      sm.vy += 0.52;
+      sm.x += sm.vx;
+      sm.y += sm.vy;
+      sm.phase += 0.24;
+      if (sm.action === "flip") {
+        sm.rot += sm.dir * 0.24;
+      }
+      if (sm.x < 24) {
+        sm.x = 24;
+        sm.dir = 1;
+        sm.vx = Math.abs(sm.vx);
+      } else if (sm.x > w - 24) {
+        sm.x = w - 24;
+        sm.dir = -1;
+        sm.vx = -Math.abs(sm.vx);
+      }
+      if (sm.y >= floorY) {
+        sm.y = floorY;
+        sm.vy = 0;
+        sm.rot = 0;
+        sm.squash = 0.72;
+        sm.action = Math.random() > 0.35 ? "walk" : "run";
+        sm.vx = sm.dir * (sm.action === "run" ? 4.2 : 1.9);
+        sm.timer = 90 + Math.floor(Math.random() * 120);
+      }
+      return;
+    }
+
+    sm.timer -= 1;
+    if (sm.action === "walk") {
+      sm.x += sm.vx;
+      sm.phase += 0.2;
+    } else if (sm.action === "run") {
+      sm.x += sm.vx;
+      sm.phase += 0.38;
+    } else if (sm.action === "wave") {
+      sm.phase += 0.24;
+    } else if (sm.action === "sit") {
+      sm.phase += 0.1;
+    }
+
+    if (sm.x < 24) {
+      sm.x = 24;
+      sm.dir = 1;
+      sm.vx = Math.abs(sm.vx || 1.9);
+    } else if (sm.x > w - 24) {
+      sm.x = w - 24;
+      sm.dir = -1;
+      sm.vx = -Math.abs(sm.vx || 1.9);
+    }
+
+    if (sm.timer <= 0) {
+      const r = Math.random();
+      if (r < 0.32) {
+        sm.action = "walk";
+        if (Math.random() > 0.5) sm.dir *= -1;
+        sm.vx = sm.dir * 1.9;
+        sm.timer = 110 + Math.floor(Math.random() * 130);
+      } else if (r < 0.56) {
+        sm.action = "run";
+        if (Math.random() > 0.6) sm.dir *= -1;
+        sm.vx = sm.dir * 4.3;
+        sm.timer = 75 + Math.floor(Math.random() * 85);
+      } else if (r < 0.72) {
+        sm.action = "jump";
+        sm.vy = -9.5;
+        sm.vx = sm.dir * 2.5;
+      } else if (r < 0.84) {
+        sm.action = "flip";
+        sm.vy = -11.5;
+        sm.vx = sm.dir * 2.8;
+        sm.rot = 0;
+      } else if (r < 0.93) {
+        sm.action = "wave";
+        sm.vx = 0;
+        sm.timer = 75 + Math.floor(Math.random() * 55);
+      } else {
+        sm.action = "sit";
+        sm.vx = 0;
+        sm.timer = 90 + Math.floor(Math.random() * 70);
+      }
+    }
+  }
+
+  function drawStickman(ctx, sm) {
+    ctx.save();
+    ctx.translate(sm.x, sm.y);
+
+    // Ground shadow
+    const hDiff = Math.max(0, (window.innerHeight - 14) - sm.y);
+    const shadowAlpha = Math.max(0.05, 0.22 - hDiff * 0.0012);
+    const shadowW = Math.max(6, 14 - hDiff * 0.04);
+    ctx.fillStyle = `rgba(15, 23, 42, ${shadowAlpha})`;
+    ctx.beginPath();
+    ctx.ellipse(0, Math.min(2, hDiff), shadowW, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.scale(2 - sm.squash, sm.squash);
+    if (sm.rot) {
+      ctx.translate(0, -24);
+      ctx.rotate(sm.rot);
+      ctx.translate(0, 24);
+    }
+
+    const lean = sm.action === "run" ? sm.dir * 0.24 : sm.action === "walk" ? sm.dir * 0.07 : 0;
+    ctx.rotate(lean);
+
+    const bob =
+      sm.action === "walk" ? Math.abs(Math.sin(sm.phase)) * 2.5 :
+      sm.action === "run" ? Math.abs(Math.sin(sm.phase)) * 4 :
+      sm.action === "sit" ? -9 : 0;
+
+    const hipY = -20 - bob;
+    const shoulderY = -36 - bob;
+    const headY = -44 - bob;
+
+    ctx.strokeStyle = "#172033";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Legs
+    if (sm.action === "sit") {
+      const swing = Math.sin(sm.phase) * 3;
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(sm.dir * 9, hipY + 3);
+      ctx.lineTo(sm.dir * 10 + swing, hipY + 11);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(sm.dir * 7, hipY + 4);
+      ctx.lineTo(sm.dir * 8 - swing, hipY + 11);
+      ctx.stroke();
+    } else if (sm.action === "fall") {
+      const kick = Math.sin(sm.phase * 1.4) * 6;
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(-7 + kick, hipY + 10);
+      ctx.lineTo(-5 + kick * 1.2, hipY + 19);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(7 - kick, hipY + 10);
+      ctx.lineTo(5 - kick * 1.2, hipY + 19);
+      ctx.stroke();
+    } else if (sm.action === "flip") {
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(sm.dir * 8, hipY + 6);
+      ctx.lineTo(sm.dir * 2, hipY + 13);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(sm.dir * 6, hipY + 8);
+      ctx.lineTo(0, hipY + 14);
+      ctx.stroke();
+    } else if (sm.action === "wave") {
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(-6, 0);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(6, 0);
+      ctx.stroke();
+    } else {
+      const stride = sm.action === "run" ? 11 : 7.5;
+      const l1 = Math.sin(sm.phase) * stride;
+      const l2 = Math.sin(sm.phase + Math.PI) * stride;
+      const k1 = Math.max(0, -Math.cos(sm.phase)) * 5;
+      const k2 = Math.max(0, -Math.cos(sm.phase + Math.PI)) * 5;
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(l1 * 0.65, hipY + 10 - k1 * 0.4);
+      ctx.lineTo(l1, -k1);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(l2 * 0.65, hipY + 10 - k2 * 0.4);
+      ctx.lineTo(l2, -k2);
+      ctx.stroke();
+    }
+
+    // Torso
+    ctx.beginPath();
+    ctx.moveTo(0, hipY);
+    ctx.lineTo(0, shoulderY);
+    ctx.stroke();
+
+    // Arms
+    if (sm.action === "wave") {
+      const wv = Math.sin(sm.phase * 1.4) * 5;
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(-9, shoulderY - 6);
+      ctx.lineTo(-13, shoulderY - 14 + wv);
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(9, shoulderY - 6);
+      ctx.lineTo(13, shoulderY - 14 - wv);
+      ctx.stroke();
+    } else if (sm.action === "fall") {
+      const flail = Math.sin(sm.phase * 1.5) * 4;
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(-11, shoulderY - 10 + flail);
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(11, shoulderY - 10 - flail);
+      ctx.stroke();
+    } else if (sm.action === "sit") {
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(-7, shoulderY + 11);
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(7, shoulderY + 11);
+      ctx.stroke();
+    } else {
+      const armAmp = sm.action === "run" ? 10 : 6.5;
+      const a1 = Math.sin(sm.phase + Math.PI) * armAmp;
+      const a2 = Math.sin(sm.phase) * armAmp;
+      ctx.beginPath();
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(a1, shoulderY + 11);
+      ctx.moveTo(0, shoulderY);
+      ctx.lineTo(a2, shoulderY + 11);
+      ctx.stroke();
+    }
+
+    // Head + colorful headband + eyes
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0, headY, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Accent headband
+    ctx.strokeStyle = sm.accent;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-6.5, headY - 2.5);
+    ctx.lineTo(6.5, headY - 2.5);
+    ctx.stroke();
+
+    // Eyes facing direction
+    const eyeOff = sm.action === "wave" || sm.action === "fall" ? 0 : sm.dir * 2.2;
+    ctx.fillStyle = "#172033";
+    ctx.beginPath();
+    ctx.arc(eyeOff - 2, headY + 0.5, 1.1, 0, Math.PI * 2);
+    ctx.arc(eyeOff + 2, headY + 0.5, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function clearScreenEffects() {
+    resizeOverlay();
+    decalCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    state.particles = [];
+    state.drips = [];
+    state.flashes = [];
+    state.stickmen = [];
+    overlayCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (padCtx && padCanvas) {
+      const rect = padCanvas.getBoundingClientRect();
+      padCtx.clearRect(0, 0, rect.width || 276, rect.height || 168);
+    }
+  }
+
+  function renderFrameOnce() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    overlayCtx.clearRect(0, 0, w, h);
+    overlayCtx.drawImage(decalCanvas, 0, 0, w, h);
+  }
+
+  function startAnimLoop() {
+    if (state.animating) return;
+    state.animating = true;
+
+    function tick() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      overlayCtx.clearRect(0, 0, w, h);
+      overlayCtx.drawImage(decalCanvas, 0, 0, w, h);
+
+      // Impact flashes
+      for (let i = state.flashes.length - 1; i >= 0; i--) {
+        const f = state.flashes[i];
+        f.r += (f.maxR - f.r) * 0.28;
+        f.alpha -= 0.08;
+        if (f.alpha <= 0.02) {
+          state.flashes.splice(i, 1);
+          continue;
+        }
+        overlayCtx.save();
+        overlayCtx.strokeStyle = `rgba(255, 255, 255, ${f.alpha})`;
+        overlayCtx.lineWidth = 3;
+        overlayCtx.beginPath();
+        overlayCtx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        overlayCtx.stroke();
+        overlayCtx.restore();
+      }
+
+      // Gravity paint drips (permanently stamped onto decalCanvas as they slide)
+      for (let i = state.drips.length - 1; i >= 0; i--) {
+        const d = state.drips[i];
+        const nextY = d.y + d.vy;
+        decalCtx.save();
+        decalCtx.strokeStyle = d.color;
+        decalCtx.lineWidth = d.width;
+        decalCtx.lineCap = "round";
+        decalCtx.beginPath();
+        decalCtx.moveTo(d.x, d.y);
+        decalCtx.lineTo(d.x, nextY);
+        decalCtx.stroke();
+
+        // Subtle wet highlight along the drip bead
+        decalCtx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+        decalCtx.lineWidth = Math.max(0.8, d.width * 0.25);
+        decalCtx.beginPath();
+        decalCtx.moveTo(d.x - d.width * 0.18, d.y);
+        decalCtx.lineTo(d.x - d.width * 0.18, nextY);
+        decalCtx.stroke();
+        decalCtx.restore();
+
+        d.y = nextY;
+        d.life -= 1;
+        d.width = Math.max(1.4, d.width * 0.993);
+        if (d.life <= 0 || d.y > h) {
+          // Bulbous teardrop bead at bottom of finished drip
+          decalCtx.save();
+          decalCtx.fillStyle = d.color;
+          decalCtx.beginPath();
+          decalCtx.arc(d.x, Math.min(d.y, h - 4), Math.max(2.2, d.width * 0.85), 0, Math.PI * 2);
+          decalCtx.fill();
+          decalCtx.fillStyle = "rgba(255, 255, 255, 0.45)";
+          decalCtx.beginPath();
+          decalCtx.arc(d.x - d.width * 0.2, Math.min(d.y, h - 4) - d.width * 0.2, Math.max(0.8, d.width * 0.25), 0, Math.PI * 2);
+          decalCtx.fill();
+          decalCtx.restore();
+          state.drips.splice(i, 1);
+        }
+      }
+
+      // Flying glass shards, paint splash droplets & scratch sparks
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += p.kind === "shard" ? 0.35 : p.kind === "paint" ? 0.28 : 0.14;
+        if (p.kind === "paint") {
+          p.vx *= 0.92;
+          p.life -= 1;
+          if (p.life <= 0 || p.y > h) {
+            // Stamp final splat droplet onto the glass
+            decalCtx.save();
+            decalCtx.fillStyle = p.color;
+            decalCtx.beginPath();
+            decalCtx.arc(p.x, Math.min(p.y, h - 2), p.size * 0.95, 0, Math.PI * 2);
+            decalCtx.fill();
+            decalCtx.fillStyle = "rgba(255, 255, 255, 0.42)";
+            decalCtx.beginPath();
+            decalCtx.arc(p.x - p.size * 0.25, Math.min(p.y, h - 2) - p.size * 0.25, Math.max(0.7, p.size * 0.24), 0, Math.PI * 2);
+            decalCtx.fill();
+            decalCtx.restore();
+            state.particles.splice(i, 1);
+            continue;
+          }
+        } else {
+          p.alpha -= p.kind === "shard" ? 0.022 : 0.06;
+          if (p.alpha <= 0.02 || p.y > h + 30) {
+            state.particles.splice(i, 1);
+            continue;
+          }
+        }
+
+        overlayCtx.save();
+        if (p.kind === "shard") {
+          p.rot += p.vrot;
+          const glint = 0.5 + 0.5 * Math.abs(Math.sin(p.rot * 2));
+          overlayCtx.translate(p.x, p.y);
+          overlayCtx.rotate(p.rot);
+          overlayCtx.fillStyle = `rgba(226, 242, 255, ${p.alpha * (0.35 + glint * 0.45)})`;
+          overlayCtx.strokeStyle = `rgba(15, 23, 42, ${p.alpha * 0.55})`;
+          overlayCtx.lineWidth = 1;
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(-p.size * 0.55, -p.size * 0.25);
+          overlayCtx.lineTo(p.size * 0.65, -p.size * 0.1 * (p.skew || 0.5));
+          overlayCtx.lineTo(p.size * 0.15, p.size * 0.55);
+          overlayCtx.lineTo(-p.size * 0.35, p.size * 0.25);
+          overlayCtx.closePath();
+          overlayCtx.fill();
+          overlayCtx.stroke();
+
+          // Bright specular glass edge
+          overlayCtx.strokeStyle = `rgba(255, 255, 255, ${p.alpha * 0.92})`;
+          overlayCtx.lineWidth = 1.1;
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(-p.size * 0.55, -p.size * 0.25);
+          overlayCtx.lineTo(p.size * 0.65, -p.size * 0.1 * (p.skew || 0.5));
+          overlayCtx.stroke();
+        } else if (p.kind === "paint") {
+          overlayCtx.fillStyle = p.color;
+          overlayCtx.beginPath();
+          overlayCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          overlayCtx.fill();
+        } else {
+          overlayCtx.fillStyle = `rgba(255, 190, 90, ${p.alpha})`;
+          overlayCtx.beginPath();
+          overlayCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          overlayCtx.fill();
+        }
+        overlayCtx.restore();
+      }
+
+      // Autonomous desktop stickmen
+      for (let i = 0; i < state.stickmen.length; i++) {
+        const sm = state.stickmen[i];
+        updateStickman(sm, w, h);
+        drawStickman(overlayCtx, sm);
+      }
+
+      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length) {
+        requestAnimationFrame(tick);
+      } else {
+        state.animating = false;
+      }
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  // Render preview on mini-controller pad
+  function drawPreviewOnPad(msg) {
+    if (!padCtx || !padCanvas) return;
+    resizePad();
+    const rect = padCanvas.getBoundingClientRect();
+    const w = rect.width || 276;
+    const h = rect.height || 168;
+
+    if (msg.t === "smash") {
+      drawSmashOn(padCtx, msg.x * w, msg.y * h, 0.28, msg.seed);
+    } else if (msg.t === "paint") {
+      drawPaintOn(padCtx, msg.x * w, msg.y * h, msg.color, (msg.size || 34) * 0.28, msg.seed);
+    } else if (msg.t === "scratch") {
+      drawScratchOn(padCtx, msg.x1 * w, msg.y1 * h, msg.x2 * w, msg.y2 * h, 0.42, msg.seed);
+    } else if (msg.t === "stickman") {
+      padCtx.save();
+      padCtx.strokeStyle = "#172033";
+      padCtx.lineWidth = 1.6;
+      padCtx.lineCap = "round";
+      const sx = msg.x * w;
+      const sy = msg.y * h;
+      padCtx.beginPath();
+      padCtx.arc(sx, sy - 11, 2.8, 0, Math.PI * 2);
+      padCtx.moveTo(sx, sy - 8);
+      padCtx.lineTo(sx, sy - 2);
+      padCtx.moveTo(sx - 4, sy - 6);
+      padCtx.lineTo(sx + 4, sy - 6);
+      padCtx.moveTo(sx, sy - 2);
+      padCtx.lineTo(sx - 3, sy + 4);
+      padCtx.moveTo(sx, sy - 2);
+      padCtx.lineTo(sx + 3, sy + 4);
+      padCtx.stroke();
+      padCtx.restore();
+    } else if (msg.t === "clear") {
+      padCtx.clearRect(0, 0, w, h);
+    }
+  }
+
+  // WebSocket (MQTT over WSS) + BroadcastChannel sync
+  function updateStatusUI() {
+    const peerCount = state.peers.size;
+    triggerBtn.classList.toggle("is-connected", state.connected);
+    triggerBtn.classList.toggle("is-connecting", state.connecting);
+
+    if (statusDot) {
+      statusDot.className = "prank-dot" + (state.connected ? " live" : state.connecting ? " connecting" : "");
+    }
+
+    if (triggerCode) {
+      const displayCode =
+        (state.connected || state.connecting) && state.roomCode.length === 4
+          ? state.roomCode
+          : normalizeRoomCode(roomInput.value);
+      triggerCode.textContent = displayCode;
+      triggerCode.hidden = !displayCode;
+    }
+
+    if (state.connecting) {
+      statusText.textContent = "Connecting WebSocket...";
+      statusText.className = "prank-status-pill connecting";
+      connectBtn.textContent = "Cancel";
+    } else if (state.connected) {
+      statusText.textContent = peerCount > 0
+        ? `Live • ${peerCount} ${peerCount === 1 ? "friend" : "friends"}`
+        : "Connected • Waiting for friend";
+      statusText.className = "prank-status-pill live";
+      connectBtn.textContent = "Leave";
+    } else {
+      statusText.textContent = "Offline";
+      statusText.className = "prank-status-pill";
+      connectBtn.textContent = "Connect";
+    }
+  }
+
+  function handleIncoming(raw) {
+    let msg;
+    try {
+      msg = typeof raw === "string" ? JSON.parse(raw) : raw;
+    } catch (_) {
+      return;
+    }
+    if (!msg || !msg.t || msg.id === clientId) return;
+    if (msg.mid) {
+      if (state.seenMsgIds.has(msg.mid)) return;
+      state.seenMsgIds.add(msg.mid);
+      if (state.seenMsgIds.size > 400) {
+        const first = state.seenMsgIds.values().next().value;
+        state.seenMsgIds.delete(first);
+      }
+    }
+
+    if (msg.t === "hello") {
+      const wasUnknown = !state.peers.has(msg.id);
+      state.peers.set(msg.id, Date.now());
+      updateStatusUI();
+      if (wasUnknown) publishMessage({ t: "hello", role: state.role });
+      return;
+    }
+
+    if (msg.t === "bye") {
+      state.peers.delete(msg.id);
+      updateStatusUI();
+      return;
+    }
+
+    // Only apply screen-breaking effects when in receive mode
+    if (state.role === "receive") {
+      if (msg.t === "smash") applySmashEffect(msg.x, msg.y, msg.seed);
+      else if (msg.t === "paint") applyPaintEffect(msg.x, msg.y, msg.color, msg.size, msg.seed);
+      else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
+      else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
+      else if (msg.t === "clear") clearScreenEffects();
+    }
+  }
+
+  function publishMessage(payload) {
+    const msg = Object.assign({}, payload, {
+      id: clientId,
+      mid: clientId + "_" + Math.random().toString(36).slice(2, 9)
+    });
+    const serialized = JSON.stringify(msg);
+
+    if (state.bc) {
+      try {
+        state.bc.postMessage(serialized);
+      } catch (_) {}
+    }
+
+    if (state.mqttClient && state.connected) {
+      try {
+        state.mqttClient.publish(`qvf/screen-prank/v1/${state.roomCode}`, serialized, { qos: 0 });
+      } catch (_) {}
+    }
+  }
+
+  function disconnectRoom() {
+    if (state.connected) {
+      publishMessage({ t: "bye" });
+    }
+    clearInterval(state.heartbeatTimer);
+    clearInterval(state.presenceTimer);
+    clearTimeout(state.fallbackTimer);
+    state.heartbeatTimer = null;
+    state.presenceTimer = null;
+    state.fallbackTimer = null;
+
+    if (state.mqttClient) {
+      try {
+        state.mqttClient.end(true);
+      } catch (_) {}
+      state.mqttClient = null;
+    }
+    if (state.bc) {
+      try {
+        state.bc.close();
+      } catch (_) {}
+      state.bc = null;
+    }
+    state.connected = false;
+    state.connecting = false;
+    state.peers.clear();
+    updateStatusUI();
+  }
+
+  function connectMqttBroker(room, idx) {
+    if (typeof window.mqtt === "undefined") {
+      // Fallback gracefully to BroadcastChannel-only if CDN is unreachable
+      state.connecting = false;
+      state.connected = true;
+      updateStatusUI();
+      publishMessage({ t: "hello", role: state.role });
+      return;
+    }
+
+    const brokerUrl = BROKERS[idx % BROKERS.length];
+    const topic = `qvf/screen-prank/v1/${room}`;
+
+    const client = window.mqtt.connect(brokerUrl, {
+      clientId: clientId + "_" + idx,
+      clean: true,
+      connectTimeout: 7000,
+      reconnectPeriod: 4000,
+      keepalive: 45
+    });
+
+    state.mqttClient = client;
+
+    clearTimeout(state.fallbackTimer);
+    state.fallbackTimer = setTimeout(() => {
+      if (!state.connected && state.connecting && idx + 1 < BROKERS.length) {
+        try { client.end(true); } catch (_) {}
+        connectMqttBroker(room, idx + 1);
+      }
+    }, 6500);
+
+    client.on("connect", () => {
+      clearTimeout(state.fallbackTimer);
+      state.connecting = false;
+      state.connected = true;
+      client.subscribe(topic, { qos: 0 }, () => {
+        publishMessage({ t: "hello", role: state.role });
+        updateStatusUI();
+      });
+    });
+
+    client.on("message", (_t, payload) => {
+      handleIncoming(payload.toString());
+    });
+
+    client.on("error", () => {
+      if (!state.connected && idx + 1 < BROKERS.length) {
+        clearTimeout(state.fallbackTimer);
+        try { client.end(true); } catch (_) {}
+        connectMqttBroker(room, idx + 1);
+      }
+    });
+  }
+
+  function connectToRoom(rawCode) {
+    const normalized = normalizeRoomCode(rawCode);
+    if (normalized.length !== 4) {
+      roomInput.focus();
+      return;
+    }
+
+    disconnectRoom();
+    state.roomCode = normalized;
+    roomInput.value = normalized;
+    state.connecting = true;
+    updateStatusUI();
+
+    try {
+      state.bc = new BroadcastChannel(`qvf-screen-prank-${normalized}`);
+      state.bc.onmessage = (ev) => handleIncoming(ev.data);
+    } catch (_) {}
+
+    state.heartbeatTimer = setInterval(() => {
+      if (state.connected) publishMessage({ t: "hello", role: state.role });
+    }, 7000);
+
+    state.presenceTimer = setInterval(() => {
+      const cutoff = Date.now() - 18000;
+      let changed = false;
+      state.peers.forEach((ts, id) => {
+        if (ts < cutoff) {
+          state.peers.delete(id);
+          changed = true;
+        }
+      });
+      if (changed) updateStatusUI();
+    }, 5000);
+
+    connectMqttBroker(normalized, 0);
+  }
+
+  // UI interactions
+  function setRole(role) {
+    state.role = role;
+    modeControlBtn.classList.toggle("active", role === "control");
+    modeReceiveBtn.classList.toggle("active", role === "receive");
+    controllerSection.hidden = role !== "control";
+    receiveSection.hidden = role !== "receive";
+    if (role === "control") {
+      setTimeout(resizePad, 0);
+    }
+    if (state.connected) {
+      publishMessage({ t: "hello", role });
+    }
+  }
+
+  function setTool(tool) {
+    state.tool = tool;
+    toolButtons.forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-prank-tool") === tool);
+    });
+    if (colorRow) {
+      colorRow.hidden = tool !== "paint";
+    }
+    if (stickmanDock) {
+      stickmanDock.hidden = tool !== "stickman";
+    }
+    if (padHint) {
+      padHint.textContent =
+        tool === "smash"
+          ? "Click or tap pad to smash friend's screen"
+          : tool === "paint"
+          ? "Click or drag pad to throw paint"
+          : tool === "scratch"
+          ? "Drag across pad to scratch friend's screen"
+          : "Drag stickman above to desktop, or click pad";
+    }
+  }
+
+  function pickPaintColor() {
+    if (state.paintColor === "random") {
+      return PAINT_COLORS[Math.floor(Math.random() * PAINT_COLORS.length)];
+    }
+    return state.paintColor;
+  }
+
+  function sendAttack(payload) {
+    drawPreviewOnPad(payload);
+    if (state.connected) {
+      publishMessage(payload);
+    } else {
+      // Allow immediate local fun preview if not yet connected
+      if (payload.t === "smash") applySmashEffect(payload.x, payload.y, payload.seed);
+      else if (payload.t === "paint") applyPaintEffect(payload.x, payload.y, payload.color, payload.size, payload.seed);
+      else if (payload.t === "scratch") applyScratchEffect(payload.x1, payload.y1, payload.x2, payload.y2, payload.seed);
+      else if (payload.t === "stickman") spawnStickman(payload.x, payload.y, payload.seed);
+    }
+  }
+
+  function getPadCoords(e) {
+    const rect = padCanvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const nx = Math.max(0.02, Math.min(0.98, (clientX - rect.left) / rect.width));
+    const ny = Math.max(0.02, Math.min(0.98, (clientY - rect.top) / rect.height));
+    return { x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4)) };
+  }
+
+  if (padCanvas) {
+    const onPadStart = (e) => {
+      if (e.cancelable) e.preventDefault();
+      state.padDown = true;
+      const pt = getPadCoords(e);
+      state.padLast = pt;
+
+      if (state.tool === "smash") {
+        sendAttack({ t: "smash", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
+      } else if (state.tool === "paint") {
+        sendAttack({
+          t: "paint",
+          x: pt.x,
+          y: pt.y,
+          color: pickPaintColor(),
+          size: 26 + Math.floor(Math.random() * 20),
+          seed: Math.floor(Math.random() * 1e9)
+        });
+      } else if (state.tool === "stickman") {
+        sendAttack({ t: "stickman", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
+      }
+    };
+
+    const onPadMove = (e) => {
+      if (!state.padDown) return;
+      if (e.cancelable) e.preventDefault();
+      const pt = getPadCoords(e);
+      const now = performance.now();
+
+      if (state.tool === "scratch" && state.padLast) {
+        if (now - state.lastScratchSent < 35) return;
+        const dist = Math.hypot(pt.x - state.padLast.x, pt.y - state.padLast.y);
+        if (dist < 0.015) return;
+        state.lastScratchSent = now;
+        sendAttack({
+          t: "scratch",
+          x1: state.padLast.x,
+          y1: state.padLast.y,
+          x2: pt.x,
+          y2: pt.y,
+          seed: Math.floor(Math.random() * 1e9)
+        });
+        state.padLast = pt;
+      } else if (state.tool === "paint") {
+        if (now - state.lastPaintSent < 90) return;
+        state.lastPaintSent = now;
+        sendAttack({
+          t: "paint",
+          x: pt.x,
+          y: pt.y,
+          color: pickPaintColor(),
+          size: 18 + Math.floor(Math.random() * 18),
+          seed: Math.floor(Math.random() * 1e9)
+        });
+      }
+    };
+
+    const onPadEnd = () => {
+      state.padDown = false;
+      state.padLast = null;
+    };
+
+    padCanvas.addEventListener("mousedown", onPadStart);
+    window.addEventListener("mousemove", onPadMove);
+    window.addEventListener("mouseup", onPadEnd);
+    padCanvas.addEventListener("touchstart", onPadStart, { passive: false });
+    window.addEventListener("touchmove", onPadMove, { passive: false });
+    window.addEventListener("touchend", onPadEnd);
+  }
+
+  triggerBtn.addEventListener("click", () => {
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    if (opening && !roomInput.value.trim()) {
+      roomInput.value = generateFourDigits();
+      updateStatusUI();
+    }
+    if (opening && state.role === "control") {
+      setTimeout(resizePad, 0);
+    }
+  });
+
+  closeBtn.addEventListener("click", () => {
+    panel.hidden = true;
+  });
+
+  randomBtn.addEventListener("click", () => {
+    const nextCode = generateFourDigits();
+    roomInput.value = nextCode;
+    updateStatusUI();
+    if (state.connected || state.connecting) {
+      connectToRoom(nextCode);
+    }
+  });
+
+  copyBtn.addEventListener("click", async () => {
+    let code = normalizeRoomCode(roomInput.value);
+    if (code.length !== 4) code = generateFourDigits();
+    roomInput.value = code;
+    updateStatusUI();
+    const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      copyBtn.textContent = "✓";
+      setTimeout(() => { copyBtn.textContent = "🔗"; }, 1200);
+    } catch (_) {
+      roomInput.select();
+    }
+  });
+
+  connectBtn.addEventListener("click", () => {
+    if (state.connected || state.connecting) {
+      disconnectRoom();
+    } else {
+      connectToRoom(roomInput.value || generateFourDigits());
+    }
+  });
+
+  roomInput.addEventListener("input", () => {
+    roomInput.value = normalizeRoomCode(roomInput.value);
+    updateStatusUI();
+  });
+
+  roomInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      connectToRoom(roomInput.value);
+    }
+  });
+
+  modeControlBtn.addEventListener("click", () => setRole("control"));
+  modeReceiveBtn.addEventListener("click", () => setRole("receive"));
+
+  toolButtons.forEach((btn) => {
+    btn.addEventListener("click", () => setTool(btn.getAttribute("data-prank-tool")));
+  });
+
+  colorDots.forEach((dot) => {
+    dot.addEventListener("click", () => {
+      state.paintColor = dot.getAttribute("data-paint-color");
+      colorDots.forEach((d) => d.classList.toggle("active", d === dot));
+    });
+  });
+
+  if (stickmanHandle && stickmanGhost) {
+    const startDragStickman = (e) => {
+      if (e.cancelable) e.preventDefault();
+      state.draggingStickman = true;
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      stickmanGhost.style.left = clientX + "px";
+      stickmanGhost.style.top = clientY + "px";
+      stickmanGhost.hidden = false;
+    };
+
+    const moveDragStickman = (e) => {
+      if (!state.draggingStickman) return;
+      if (e.cancelable) e.preventDefault();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      stickmanGhost.style.left = clientX + "px";
+      stickmanGhost.style.top = clientY + "px";
+    };
+
+    const endDragStickman = (e) => {
+      if (!state.draggingStickman) return;
+      state.draggingStickman = false;
+      stickmanGhost.hidden = true;
+
+      const pt = e.changedTouches ? e.changedTouches[0] : e;
+      const clientX = pt.clientX;
+      const clientY = pt.clientY;
+
+      // Check if dropped inside mini remote pad -> send to friend's screen
+      if (padCanvas) {
+        const padRect = padCanvas.getBoundingClientRect();
+        if (
+          clientX >= padRect.left &&
+          clientX <= padRect.right &&
+          clientY >= padRect.top &&
+          clientY <= padRect.bottom
+        ) {
+          const nx = Number(Math.max(0.03, Math.min(0.97, (clientX - padRect.left) / padRect.width)).toFixed(4));
+          const ny = Number(Math.max(0.05, Math.min(0.95, (clientY - padRect.top) / padRect.height)).toFixed(4));
+          sendAttack({ t: "stickman", x: nx, y: ny, seed: Math.floor(Math.random() * 1e9) });
+          return;
+        }
+      }
+
+      // Dropped onto desktop/viewport -> spawn moving stickman right there (and sync if connected)
+      const nx = Number(Math.max(0.03, Math.min(0.97, clientX / window.innerWidth)).toFixed(4));
+      const ny = Number(Math.max(0.06, Math.min(0.95, clientY / window.innerHeight)).toFixed(4));
+      const seed = Math.floor(Math.random() * 1e9);
+      spawnStickman(nx, ny, seed);
+      if (state.connected) {
+        drawPreviewOnPad({ t: "stickman", x: nx, y: ny, seed });
+        publishMessage({ t: "stickman", x: nx, y: ny, seed });
+      }
+    };
+
+    stickmanHandle.addEventListener("mousedown", startDragStickman);
+    window.addEventListener("mousemove", moveDragStickman);
+    window.addEventListener("mouseup", endDragStickman);
+    stickmanHandle.addEventListener("touchstart", startDragStickman, { passive: false });
+    window.addEventListener("touchmove", moveDragStickman, { passive: false });
+    window.addEventListener("touchend", endDragStickman);
+  }
+
+  if (randomHitBtn) {
+    randomHitBtn.addEventListener("click", () => {
+      const rx = Number((0.15 + Math.random() * 0.7).toFixed(4));
+      const ry = Number((0.15 + Math.random() * 0.7).toFixed(4));
+      if (state.tool === "smash") {
+        sendAttack({ t: "smash", x: rx, y: ry, seed: Math.floor(Math.random() * 1e9) });
+      } else if (state.tool === "paint") {
+        sendAttack({
+          t: "paint",
+          x: rx,
+          y: ry,
+          color: pickPaintColor(),
+          size: 32 + Math.floor(Math.random() * 20),
+          seed: Math.floor(Math.random() * 1e9)
+        });
+      } else if (state.tool === "stickman") {
+        const seed = Math.floor(Math.random() * 1e9);
+        spawnStickman(rx, ry, seed);
+        if (state.connected) {
+          drawPreviewOnPad({ t: "stickman", x: rx, y: ry, seed });
+          publishMessage({ t: "stickman", x: rx, y: ry, seed });
+        }
+      } else {
+        const rx2 = Number(Math.max(0.08, Math.min(0.92, rx + (Math.random() - 0.5) * 0.36)).toFixed(4));
+        const ry2 = Number(Math.max(0.08, Math.min(0.92, ry + (Math.random() - 0.5) * 0.28)).toFixed(4));
+        sendAttack({ t: "scratch", x1: rx, y1: ry, x2: rx2, y2: ry2, seed: Math.floor(Math.random() * 1e9) });
+      }
+    });
+  }
+
+  function handleClear() {
+    clearScreenEffects();
+    if (state.connected) {
+      publishMessage({ t: "clear" });
+    }
+  }
+
+  if (clearBtn) clearBtn.addEventListener("click", handleClear);
+  if (clearLocalBtn) clearLocalBtn.addEventListener("click", handleClear);
+
+  if (soundToggleBtn) {
+    soundToggleBtn.addEventListener("click", () => {
+      state.soundEnabled = !state.soundEnabled;
+      soundToggleBtn.textContent = state.soundEnabled ? "🔊" : "🔇";
+    });
+  }
+
+  window.addEventListener("beforeunload", () => {
+    if (state.connected) publishMessage({ t: "bye" });
+  });
+
+  // Init defaults & ?room= auto-connect
+  setTool("smash");
+  const params = new URLSearchParams(window.location.search);
+  const urlRoom = normalizeRoomCode(params.get("room"));
+  if (urlRoom.length === 4) {
+    roomInput.value = urlRoom;
+    setRole("receive");
+    connectToRoom(urlRoom);
+  } else {
+    roomInput.value = generateFourDigits();
+    setRole("control");
+  }
+  updateStatusUI();
+})();
