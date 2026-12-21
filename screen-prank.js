@@ -129,14 +129,24 @@
 
   function resizePad() {
     if (!padCanvas || !padCtx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = padCanvas.getBoundingClientRect();
-    const w = Math.max(240, Math.round(rect.width || 276));
-    const h = Math.max(140, Math.round(rect.height || 168));
+    if (!rect.width || !rect.height) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
     if (padCanvas.width !== Math.floor(w * dpr) || padCanvas.height !== Math.floor(h * dpr)) {
+      const prev = document.createElement("canvas");
+      prev.width = padCanvas.width;
+      prev.height = padCanvas.height;
+      if (prev.width > 0 && prev.height > 0) {
+        prev.getContext("2d").drawImage(padCanvas, 0, 0);
+      }
       padCanvas.width = Math.floor(w * dpr);
       padCanvas.height = Math.floor(h * dpr);
       padCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (prev.width > 0 && prev.height > 0) {
+        padCtx.drawImage(prev, 0, 0, w, h);
+      }
     }
   }
 
@@ -1297,14 +1307,12 @@
       return;
     }
 
-    // Only apply screen-breaking effects when in receive mode
-    if (state.role === "receive") {
-      if (msg.t === "smash") applySmashEffect(msg.x, msg.y, msg.seed);
-      else if (msg.t === "paint") applyPaintEffect(msg.x, msg.y, msg.color, msg.size, msg.seed);
-      else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
-      else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
-      else if (msg.t === "clear") clearScreenEffects();
-    }
+    // Apply incoming peer attacks immediately regardless of which HUD tab is open
+    if (msg.t === "smash") applySmashEffect(msg.x, msg.y, msg.seed);
+    else if (msg.t === "paint") applyPaintEffect(msg.x, msg.y, msg.color, msg.size, msg.seed);
+    else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
+    else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
+    else if (msg.t === "clear") clearScreenEffects();
   }
 
   function publishMessage(payload) {
@@ -1604,9 +1612,7 @@
     const nextCode = generateFourDigits();
     roomInput.value = nextCode;
     updateStatusUI();
-    if (state.connected || state.connecting) {
-      connectToRoom(nextCode);
-    }
+    connectToRoom(nextCode);
   });
 
   copyBtn.addEventListener("click", async () => {
@@ -1633,8 +1639,12 @@
   });
 
   roomInput.addEventListener("input", () => {
-    roomInput.value = normalizeRoomCode(roomInput.value);
+    const code = normalizeRoomCode(roomInput.value);
+    roomInput.value = code;
     updateStatusUI();
+    if (code.length === 4 && code !== state.roomCode) {
+      connectToRoom(code);
+    }
   });
 
   roomInput.addEventListener("keydown", (e) => {
@@ -1782,8 +1792,10 @@
     setRole("receive");
     connectToRoom(urlRoom);
   } else {
-    roomInput.value = generateFourDigits();
+    const autoCode = generateFourDigits();
+    roomInput.value = autoCode;
     setRole("control");
+    connectToRoom(autoCode);
   }
   updateStatusUI();
 })();
