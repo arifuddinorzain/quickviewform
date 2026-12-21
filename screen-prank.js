@@ -106,7 +106,8 @@
       dummyDir: 1,
       arrows: [],
       stuckArrows: [],
-      popups: []
+      popups: [],
+      banner: null
     }
   };
 
@@ -341,6 +342,31 @@
         osc.connect(g).connect(ctx.destination);
         osc.start(now);
         osc.stop(now + 0.13);
+      } else if (type === "win") {
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+          g.gain.setValueAtTime(0.14, now + idx * 0.08);
+          g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.35);
+          osc.connect(g).connect(ctx.destination);
+          osc.start(now + idx * 0.08);
+          osc.stop(now + idx * 0.08 + 0.36);
+        });
+      } else if (type === "lose") {
+        [240, 190, 145].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.13);
+          osc.frequency.exponentialRampToValueAtTime(freq * 0.78, now + idx * 0.13 + 0.22);
+          g.gain.setValueAtTime(0.11, now + idx * 0.13);
+          g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.13 + 0.24);
+          osc.connect(g).connect(ctx.destination);
+          osc.start(now + idx * 0.13);
+          osc.stop(now + idx * 0.13 + 0.25);
+        });
       }
     } catch (_) {
       // Ignore audio restrictions
@@ -1175,6 +1201,52 @@
     }
   }
 
+  function triggerArcheryResult(kind) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const a = state.archery;
+
+    if (kind === "lose") {
+      const drips = [];
+      for (let i = 0; i < 12; i++) {
+        drips.push({
+          ox: (i - 5.5) * 32 + (Math.random() - 0.5) * 14,
+          len: 12 + Math.random() * 18,
+          maxLen: 48 + Math.random() * 88,
+          speed: 0.7 + Math.random() * 1.4,
+          width: 3 + Math.random() * 4.5
+        });
+      }
+      a.banner = { kind: "lose", timer: 170, maxTimer: 170, drips };
+      // Extra blood splats around screen edges on KO
+      spawnBloodSpread(w * 0.5, h * 0.44, 0, 1, true);
+      spawnBloodSpread(w * 0.24, h * 0.34, -1, 0.5, false);
+      spawnBloodSpread(w * 0.76, h * 0.36, 1, 0.5, false);
+      playSound("lose");
+    } else {
+      a.banner = { kind: "win", timer: 170, maxTimer: 170, drips: [] };
+      const confettiCols = ["#f59e0b", "#ef4444", "#3b82f6", "#10b981", "#a855f7", "#fde047"];
+      for (let i = 0; i < 60; i++) {
+        const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.8;
+        const spd = 4 + Math.random() * 11;
+        state.particles.push({
+          x: w * (0.25 + Math.random() * 0.5),
+          y: h * 0.48,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 2,
+          size: 6 + Math.random() * 6,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.28,
+          color: confettiCols[i % confettiCols.length],
+          alpha: 1,
+          kind: "confetti"
+        });
+      }
+      playSound("win");
+    }
+    startAnimLoop();
+  }
+
   function addArcheryPopup(x, y, text, color) {
     state.archery.popups.push({ x, y, text, color, alpha: 1, vy: -1.1 });
   }
@@ -1542,11 +1614,12 @@
           }
 
           if (a.myHp === 0) {
+            triggerArcheryResult("lose");
             setTimeout(() => {
               a.myHp = 100;
               updateArcheryUI();
               syncArcherState();
-            }, 1600);
+            }, 2200);
           }
           updateArcheryUI();
           a.arrows.splice(i, 1);
@@ -1565,10 +1638,11 @@
           spawnBloodSpread(ax, ay, arr.vxNorm * w, arr.vyNorm * h, a.dummyHp === 0);
           addArcheryPopup(dx, floorY - 76, a.dummyHp === 0 ? "🎯 KO!" : "🎯 HIT!", "#16a34a");
           if (a.dummyHp === 0) {
+            triggerArcheryResult("win");
             setTimeout(() => {
               a.dummyHp = 100;
               updateArcheryUI();
-            }, 1200);
+            }, 2000);
           }
           updateArcheryUI();
           a.arrows.splice(i, 1);
@@ -1605,6 +1679,19 @@
       p.y += p.vy;
       p.alpha -= 0.018;
       if (p.alpha <= 0.02) a.popups.splice(i, 1);
+    }
+
+    // Update WIN / LOSE banner
+    if (a.banner) {
+      a.banner.timer -= 1;
+      if (a.banner.kind === "lose" && a.banner.drips) {
+        a.banner.drips.forEach((d) => {
+          if (d.len < d.maxLen) d.len += d.speed;
+        });
+      }
+      if (a.banner.timer <= 0) {
+        a.banner = null;
+      }
     }
   }
 
@@ -1674,6 +1761,114 @@
       ctx.fillText(p.text, p.x, p.y);
       ctx.restore();
     });
+
+    // Draw LOSER!! / WINNER!! overlay banner
+    if (a.banner) {
+      const b = a.banner;
+      const age = b.maxTimer - b.timer;
+      const fadeIn = Math.min(1, age / 10);
+      const fadeOut = Math.min(1, b.timer / 24);
+      const alpha = Math.min(fadeIn, fadeOut);
+      const cx = w * 0.5;
+      const cy = h * 0.44;
+      const fontSize = Math.max(48, Math.min(104, Math.round(w * 0.095)));
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      if (b.kind === "lose") {
+        // Bloody crimson edge vignette
+        const vig = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.18, cx, cy, Math.max(w, h) * 0.72);
+        vig.addColorStop(0, "rgba(127, 29, 29, 0)");
+        vig.addColorStop(1, "rgba(153, 27, 27, 0.36)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
+
+        const popScale = age < 12 ? 1.25 - (age / 12) * 0.25 : 1;
+        ctx.translate(cx, cy);
+        ctx.scale(popScale, popScale);
+
+        ctx.font = `900 ${fontSize}px Inter, Arial, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // Animated blood drips hanging directly from the LOSER!! letters
+        const baseDropY = fontSize * 0.34;
+        b.drips.forEach((d) => {
+          const dx = d.ox * (fontSize / 78);
+          ctx.fillStyle = "#b91c1c";
+          ctx.strokeStyle = "#991b1b";
+          ctx.lineWidth = d.width;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(dx, baseDropY - 6);
+          ctx.lineTo(dx, baseDropY + d.len);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(dx, baseDropY + d.len, d.width * 0.75, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+          ctx.beginPath();
+          ctx.arc(dx - d.width * 0.2, baseDropY + d.len - d.width * 0.2, Math.max(0.8, d.width * 0.22), 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Dark blood outline + wet crimson gradient fill
+        ctx.shadowColor = "rgba(127, 29, 29, 0.55)";
+        ctx.shadowBlur = 18;
+        ctx.lineWidth = Math.max(5, fontSize * 0.08);
+        ctx.strokeStyle = "#450a0a";
+        ctx.strokeText("LOSER!!", 0, 0);
+
+        const grad = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
+        grad.addColorStop(0, "#ef4444");
+        grad.addColorStop(0.55, "#b91c1c");
+        grad.addColorStop(1, "#7f1d1d");
+        ctx.fillStyle = grad;
+        ctx.fillText("LOSER!!", 0, 0);
+
+        ctx.shadowBlur = 0;
+        ctx.font = "800 15px Inter, Arial, sans-serif";
+        ctx.fillStyle = "#7f1d1d";
+        ctx.fillText("You got knocked out! Respawning...", 0, fontSize * 0.78);
+      } else {
+        // Golden celebration glow
+        const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(w, h) * 0.45);
+        glow.addColorStop(0, "rgba(253, 224, 71, 0.28)");
+        glow.addColorStop(1, "rgba(245, 158, 11, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, w, h);
+
+        const bounce = age < 14 ? 0.6 + (age / 14) * 0.48 : 1 + Math.sin(age * 0.15) * 0.025;
+        ctx.translate(cx, cy);
+        ctx.scale(bounce, bounce);
+
+        ctx.font = `900 ${fontSize}px Inter, Arial, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.shadowColor = "rgba(245, 158, 11, 0.45)";
+        ctx.shadowBlur = 22;
+        ctx.lineWidth = Math.max(5, fontSize * 0.08);
+        ctx.strokeStyle = "#172033";
+        ctx.strokeText("WINNER!!", 0, 0);
+
+        const grad = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
+        grad.addColorStop(0, "#fef08a");
+        grad.addColorStop(0.5, "#f59e0b");
+        grad.addColorStop(1, "#ea580c");
+        ctx.fillStyle = grad;
+        ctx.fillText("WINNER!!", 0, 0);
+
+        ctx.shadowBlur = 0;
+        ctx.font = "800 15px Inter, Arial, sans-serif";
+        ctx.fillStyle = "#172033";
+        ctx.fillText("Direct KO! Victory!", 0, fontSize * 0.72);
+      }
+
+      ctx.restore();
+    }
   }
 
   function drawArcheryPadPreview() {
@@ -1791,6 +1986,7 @@
     state.archery.arrows = [];
     state.archery.stuckArrows = [];
     state.archery.popups = [];
+    state.archery.banner = null;
     state.archery.myHp = 100;
     state.archery.dummyHp = 100;
     updateArcheryUI();
@@ -1883,7 +2079,8 @@
         const p = state.particles[i];
         p.x += p.vx;
         p.y += p.vy;
-        p.vy += p.kind === "shard" ? 0.35 : p.kind === "paint" ? 0.28 : 0.14;
+        p.vy += p.kind === "shard" ? 0.35 : p.kind === "paint" ? 0.28 : p.kind === "confetti" ? 0.22 : 0.14;
+        if (p.kind === "confetti") p.vx *= 0.985;
         if (p.kind === "paint") {
           p.vx *= 0.92;
           p.life -= 1;
@@ -1903,7 +2100,7 @@
             continue;
           }
         } else {
-          p.alpha -= p.kind === "shard" ? 0.022 : 0.06;
+          p.alpha -= p.kind === "shard" ? 0.022 : p.kind === "confetti" ? 0.011 : 0.06;
           if (p.alpha <= 0.02 || p.y > h + 30) {
             state.particles.splice(i, 1);
             continue;
@@ -1940,6 +2137,13 @@
           overlayCtx.beginPath();
           overlayCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
           overlayCtx.fill();
+        } else if (p.kind === "confetti") {
+          p.rot += p.vrot;
+          overlayCtx.translate(p.x, p.y);
+          overlayCtx.rotate(p.rot);
+          overlayCtx.fillStyle = p.color;
+          overlayCtx.globalAlpha = Math.max(0, p.alpha);
+          overlayCtx.fillRect(-p.size * 0.5, -p.size * 0.25, p.size, p.size * 0.5);
         } else {
           overlayCtx.fillStyle = `rgba(255, 190, 90, ${p.alpha})`;
           overlayCtx.beginPath();
@@ -1967,7 +2171,8 @@
         state.archery.active ||
         state.archery.arrows.length > 0 ||
         state.archery.stuckArrows.length > 0 ||
-        state.archery.popups.length > 0;
+        state.archery.popups.length > 0 ||
+        !!state.archery.banner;
 
       if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy) {
         requestAnimationFrame(tick);
@@ -2217,12 +2422,11 @@
       state.archery.friendHp = typeof msg.hp === "number" ? msg.hp : state.archery.friendHp;
       state.archery.score += 1;
       playSound("arrow_hit");
-      addArcheryPopup(
-        window.innerWidth * 0.5,
-        80,
-        msg.ko ? "🎯 KO! Friend Down!" : "🎯 Direct Hit!",
-        "#16a34a"
-      );
+      if (msg.ko) {
+        triggerArcheryResult("win");
+      } else {
+        addArcheryPopup(window.innerWidth * 0.5, 80, "🎯 Direct Hit!", "#16a34a");
+      }
       updateArcheryUI();
       if (state.tool === "archery") drawArcheryPadPreview();
       startAnimLoop();
