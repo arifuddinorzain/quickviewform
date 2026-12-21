@@ -1126,6 +1126,55 @@
     }
   }
 
+  function spawnBloodSpread(x, y, dirVx, dirVy, isKO) {
+    const seed = Math.floor(Math.random() * 1e9);
+    const radius = isKO ? 32 : 20;
+    drawPaintOn(decalCtx, x, y, "#b91c1c", radius, seed);
+    if (isKO) {
+      drawPaintOn(decalCtx, x + (Math.random() - 0.5) * 18, y + 6, "#7f1d1d", 24, seed + 7);
+    }
+
+    // Directional arterial spray along the arrow's impact vector
+    const baseAng = Math.atan2(dirVy, dirVx);
+    const dropCount = isKO ? 36 : 22;
+    for (let i = 0; i < dropCount; i++) {
+      const spread = (Math.random() - 0.5) * 1.45;
+      const ang = i < dropCount * 0.7 ? baseAng + spread : Math.random() * Math.PI * 2;
+      const spd = (isKO ? 4.5 : 3) + Math.random() * (isKO ? 12 : 8.5);
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 2.5,
+        size: 1.8 + Math.random() * (isKO ? 5 : 3.8),
+        color: Math.random() > 0.35 ? "#dc2626" : "#7f1d1d",
+        alpha: 0.96,
+        life: 10 + Math.floor(Math.random() * 16),
+        kind: "paint"
+      });
+    }
+
+    // Gravity blood drips running down the screen
+    const dripCount = isKO ? 5 : 3;
+    for (let d = 0; d < dripCount; d++) {
+      state.drips.push({
+        x: x + (Math.random() - 0.5) * radius * 1.1,
+        y: y + Math.random() * 10,
+        color: d % 2 === 0 ? "#b91c1c" : "#991b1b",
+        width: 2.5 + Math.random() * 3.5,
+        vy: 0.65 + Math.random() * 1.1,
+        life: 55 + Math.random() * 95
+      });
+    }
+
+    if (isKO) {
+      document.body.classList.remove("prank-shake");
+      void document.body.offsetWidth;
+      document.body.classList.add("prank-shake");
+      setTimeout(() => document.body.classList.remove("prank-shake"), 280);
+    }
+  }
+
   function addArcheryPopup(x, y, text, color) {
     state.archery.popups.push({ x, y, text, color, alpha: 1, vy: -1.1 });
   }
@@ -1485,19 +1534,8 @@
           a.myHp = Math.max(0, a.myHp - 25);
           a.hitFlash = 1;
           playSound("arrow_hit");
+          spawnBloodSpread(ax, ay, arr.vxNorm * w, arr.vyNorm * h, a.myHp === 0);
           addArcheryPopup(myAx, floorY - 76, a.myHp === 0 ? "💀 KO!" : "-25 HP!", "#ef4444");
-
-          for (let s = 0; s < 10; s++) {
-            state.particles.push({
-              x: ax,
-              y: ay,
-              vx: (Math.random() - 0.5) * 7,
-              vy: (Math.random() - 0.5) * 7 - 2,
-              size: 2 + Math.random() * 2.5,
-              alpha: 1,
-              kind: "spark"
-            });
-          }
 
           if (isPaired) {
             publishMessage({ t: "archer_hit", hp: a.myHp, ko: a.myHp === 0 }, state.targetCode);
@@ -1524,18 +1562,8 @@
           a.score += 1;
           a.dummyHitFlash = 1;
           playSound("arrow_hit");
+          spawnBloodSpread(ax, ay, arr.vxNorm * w, arr.vyNorm * h, a.dummyHp === 0);
           addArcheryPopup(dx, floorY - 76, a.dummyHp === 0 ? "🎯 KO!" : "🎯 HIT!", "#16a34a");
-          for (let s = 0; s < 10; s++) {
-            state.particles.push({
-              x: ax,
-              y: ay,
-              vx: (Math.random() - 0.5) * 7,
-              vy: (Math.random() - 0.5) * 7 - 2,
-              size: 2 + Math.random() * 2.5,
-              alpha: 1,
-              kind: "spark"
-            });
-          }
           if (a.dummyHp === 0) {
             setTimeout(() => {
               a.dummyHp = 100;
