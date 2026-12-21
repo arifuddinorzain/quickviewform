@@ -24,14 +24,11 @@
   const panel = document.getElementById("prankPanel");
   const closeBtn = document.getElementById("prankCloseBtn");
   const statusText = document.getElementById("prankStatusText");
+  const myIdBadge = document.getElementById("prankMyIdBadge");
   const roomInput = document.getElementById("prankRoomInput");
   const randomBtn = document.getElementById("prankRandomBtn");
   const copyBtn = document.getElementById("prankCopyBtn");
   const connectBtn = document.getElementById("prankConnectBtn");
-  const modeControlBtn = document.getElementById("prankModeControl");
-  const modeReceiveBtn = document.getElementById("prankModeReceive");
-  const controllerSection = document.getElementById("prankControllerSection");
-  const receiveSection = document.getElementById("prankReceiveSection");
   const toolButtons = Array.from(document.querySelectorAll("[data-prank-tool]"));
   const colorRow = document.getElementById("prankColorRow");
   const colorDots = Array.from(document.querySelectorAll("[data-paint-color]"));
@@ -39,7 +36,6 @@
   const padHint = document.getElementById("prankPadHint");
   const randomHitBtn = document.getElementById("prankRandomHitBtn");
   const clearBtn = document.getElementById("prankClearBtn");
-  const clearLocalBtn = document.getElementById("prankClearLocalBtn");
   const soundToggleBtn = document.getElementById("prankSoundToggle");
   const overlayCanvas = document.getElementById("prankOverlayCanvas");
   const stickmanDock = document.getElementById("prankStickmanDock");
@@ -57,15 +53,17 @@
   const state = {
     connected: false,
     connecting: false,
-    roomCode: "",
-    role: "receive", // "control" | "receive"
-    tool: "smash",   // "smash" | "paint" | "scratch"
+    homeCode: "",
+    targetCode: "",
+    tool: "smash",   // "smash" | "paint" | "scratch" | "stickman"
     paintColor: "random",
     soundEnabled: true,
     brokerIndex: 0,
     mqttClient: null,
-    bc: null,
+    homeBc: null,
+    targetBc: null,
     peers: new Map(),
+    knownHomeCodes: new Set(),
     heartbeatTimer: null,
     presenceTimer: null,
     fallbackTimer: null,
@@ -1240,9 +1238,14 @@
     }
   }
 
-  // WebSocket (MQTT over WSS) + BroadcastChannel sync
+  // WebSocket (MQTT over WSS) + BroadcastChannel bidirectional pairing
+  function topicFor(code) {
+    return `qvf/screen-prank/v1/${code}`;
+  }
+
   function updateStatusUI() {
     const peerCount = state.peers.size;
+    const isPaired = state.connected && state.targetCode.length === 4 && peerCount > 0;
     triggerBtn.classList.toggle("is-connected", state.connected);
     triggerBtn.classList.toggle("is-connecting", state.connecting);
 
@@ -1250,30 +1253,105 @@
       statusDot.className = "prank-dot" + (state.connected ? " live" : state.connecting ? " connecting" : "");
     }
 
+    if (myIdBadge) {
+      myIdBadge.textContent = state.homeCode;
+    }
+
     if (triggerCode) {
-      const displayCode =
-        (state.connected || state.connecting) && state.roomCode.length === 4
-          ? state.roomCode
-          : normalizeRoomCode(roomInput.value);
-      triggerCode.textContent = displayCode;
-      triggerCode.hidden = !displayCode;
+      triggerCode.textContent = isPaired ? `${state.homeCode} ↔ ${state.targetCode}` : state.homeCode;
+      triggerCode.hidden = !state.homeCode;
     }
 
     if (state.connecting) {
-      statusText.textContent = "Connecting WebSocket...";
+      statusText.textContent = "Connecting...";
       statusText.className = "prank-status-pill connecting";
-      connectBtn.textContent = "Cancel";
-    } else if (state.connected) {
-      statusText.textContent = peerCount > 0
-        ? `Live • ${peerCount} ${peerCount === 1 ? "friend" : "friends"}`
-        : "Connected • Waiting for friend";
+      connectBtn.textContent = state.targetCode ? "Unlink" : "Cancel";
+    } else if (isPaired) {
+      statusText.textContent = `Live ↔ ${state.targetCode}`;
       statusText.className = "prank-status-pill live";
-      connectBtn.textContent = "Leave";
+      connectBtn.textContent = "Unlink";
+    } else if (state.connected && state.targetCode.length === 4) {
+      statusText.textContent = `Linking ${state.targetCode}...`;
+      statusText.className = "prank-status-pill connecting";
+      connectBtn.textContent = "Unlink";
+    } else if (state.connected) {
+      statusText.textContent = "Ready • Share My ID";
+      statusText.className = "prank-status-pill live";
+      connectBtn.textContent = "Link";
     } else {
       statusText.textContent = "Offline";
       statusText.className = "prank-status-pill";
-      connectBtn.textContent = "Connect";
+      connectBtn.textContent = "Link";
     }
+  }
+
+  function subscribeCode(code) {
+    if (!code || code.length !== 4) return;
+    if (state.mqttClient && state.connected) {
+      try {
+        state.mqttClient.subscribe(topicFor(code), { qos: 0 });
+      } catch (_) {}
+    }
+  }
+
+  function unsubscribeCode(code) {
+    if (!code || code.length !== 4 || code === state.homeCode) return;
+    if (state.mqttClient && state.connected) {
+      try {
+        state.mqttClient.unsubscribe(topicFor(code));
+      } catch (_) {}
+    }
+  }
+
+  function setTargetCode(rawCode, opts = {}) {
+    const next = normalizeRoomCode(rawCode);
+    if (next.length !== 4 || next === state.homeCode) return false;
+    if (next === state.targetCode) return true;
+
+    const prev = state.targetCode;
+    if (prev && prev !== state.homeCode) {
+      unsubscribeCode(prev);
+      if (state.targetBc) {
+        try { state.targetBc.close(); } catch (_) {}
+        state.targetBc = null;
+      }
+    }
+
+    state.targetCode = next;
+    if (roomInput.value !== next) {
+      roomInput.value = next;
+    }
+
+    try {
+      state.targetBc = new BroadcastChannel(`qvf-screen-prank-${next}`);
+      state.targetBc.onmessage = (ev) => handleIncoming(ev.data);
+    } catch (_) {}
+
+    subscribeCode(next);
+    updateStatusUI();
+
+    if (opts.notify !== false && state.connected) {
+      publishMessage({ t: "hello" }, next);
+    }
+    return true;
+  }
+
+  function clearTargetCode() {
+    if (state.connected && state.targetCode) {
+      publishMessage({ t: "bye" }, state.targetCode);
+    }
+    const prev = state.targetCode;
+    state.targetCode = "";
+    roomInput.value = "";
+    state.peers.clear();
+    if (prev && prev !== state.homeCode) {
+      unsubscribeCode(prev);
+    }
+    if (state.targetBc) {
+      try { state.targetBc.close(); } catch (_) {}
+      state.targetBc = null;
+    }
+    updateStatusUI();
   }
 
   function handleIncoming(raw) {
@@ -1293,11 +1371,25 @@
       }
     }
 
+    const peerHome = normalizeRoomCode(msg.from);
+    if (peerHome.length === 4 && peerHome !== state.homeCode) {
+      state.knownHomeCodes.add(peerHome);
+    }
+
     if (msg.t === "hello") {
       const wasUnknown = !state.peers.has(msg.id);
-      state.peers.set(msg.id, Date.now());
+      state.peers.set(msg.id, { ts: Date.now(), homeCode: peerHome });
+
+      // Bidirectional auto-pair: once a friend connects to us, auto-link back to them
+      if (peerHome.length === 4 && peerHome !== state.homeCode && !state.targetCode) {
+        setTargetCode(peerHome, { notify: false });
+      }
+
       updateStatusUI();
-      if (wasUnknown) publishMessage({ t: "hello", role: state.role });
+      if (wasUnknown && state.connected) {
+        const replyTo = peerHome.length === 4 ? peerHome : state.targetCode || state.homeCode;
+        publishMessage({ t: "hello" }, replyTo);
+      }
       return;
     }
 
@@ -1307,7 +1399,18 @@
       return;
     }
 
-    // Apply incoming peer attacks immediately regardless of which HUD tab is open
+    // Filter: apply if addressed to our homeCode, OR sent to an unowned shared room code
+    const isForMe =
+      !msg.to ||
+      msg.to === state.homeCode ||
+      (state.targetCode && msg.to === state.targetCode && !state.knownHomeCodes.has(state.targetCode));
+    if (!isForMe) return;
+
+    // If friend attacked us before hello completed, auto-pair back so we can immediately hit back!
+    if (peerHome.length === 4 && peerHome !== state.homeCode && !state.targetCode) {
+      setTargetCode(peerHome, { notify: true });
+    }
+
     if (msg.t === "smash") applySmashEffect(msg.x, msg.y, msg.seed);
     else if (msg.t === "paint") applyPaintEffect(msg.x, msg.y, msg.color, msg.size, msg.seed);
     else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
@@ -1315,29 +1418,39 @@
     else if (msg.t === "clear") clearScreenEffects();
   }
 
-  function publishMessage(payload) {
+  function publishMessage(payload, overrideTarget) {
+    const dest = overrideTarget || state.targetCode || state.homeCode;
+    if (!dest || dest.length !== 4) return;
     const msg = Object.assign({}, payload, {
       id: clientId,
+      from: state.homeCode,
+      to: dest,
       mid: clientId + "_" + Math.random().toString(36).slice(2, 9)
     });
     const serialized = JSON.stringify(msg);
 
-    if (state.bc) {
+    if (state.homeBc && dest === state.homeCode) {
+      try { state.homeBc.postMessage(serialized); } catch (_) {}
+    } else if (state.targetBc && dest === state.targetCode) {
+      try { state.targetBc.postMessage(serialized); } catch (_) {}
+    } else {
       try {
-        state.bc.postMessage(serialized);
+        const tmpBc = new BroadcastChannel(`qvf-screen-prank-${dest}`);
+        tmpBc.postMessage(serialized);
+        tmpBc.close();
       } catch (_) {}
     }
 
     if (state.mqttClient && state.connected) {
       try {
-        state.mqttClient.publish(`qvf/screen-prank/v1/${state.roomCode}`, serialized, { qos: 0 });
+        state.mqttClient.publish(topicFor(dest), serialized, { qos: 0 });
       } catch (_) {}
     }
   }
 
-  function disconnectRoom() {
-    if (state.connected) {
-      publishMessage({ t: "bye" });
+  function disconnectSocket() {
+    if (state.connected && state.targetCode) {
+      publishMessage({ t: "bye" }, state.targetCode);
     }
     clearInterval(state.heartbeatTimer);
     clearInterval(state.presenceTimer);
@@ -1347,16 +1460,16 @@
     state.fallbackTimer = null;
 
     if (state.mqttClient) {
-      try {
-        state.mqttClient.end(true);
-      } catch (_) {}
+      try { state.mqttClient.end(true); } catch (_) {}
       state.mqttClient = null;
     }
-    if (state.bc) {
-      try {
-        state.bc.close();
-      } catch (_) {}
-      state.bc = null;
+    if (state.homeBc) {
+      try { state.homeBc.close(); } catch (_) {}
+      state.homeBc = null;
+    }
+    if (state.targetBc) {
+      try { state.targetBc.close(); } catch (_) {}
+      state.targetBc = null;
     }
     state.connected = false;
     state.connecting = false;
@@ -1364,19 +1477,16 @@
     updateStatusUI();
   }
 
-  function connectMqttBroker(room, idx) {
+  function connectMqttBroker(idx) {
     if (typeof window.mqtt === "undefined") {
-      // Fallback gracefully to BroadcastChannel-only if CDN is unreachable
       state.connecting = false;
       state.connected = true;
       updateStatusUI();
-      publishMessage({ t: "hello", role: state.role });
+      if (state.targetCode) publishMessage({ t: "hello" }, state.targetCode);
       return;
     }
 
     const brokerUrl = BROKERS[idx % BROKERS.length];
-    const topic = `qvf/screen-prank/v1/${room}`;
-
     const client = window.mqtt.connect(brokerUrl, {
       clientId: clientId + "_" + idx,
       clean: true,
@@ -1391,7 +1501,7 @@
     state.fallbackTimer = setTimeout(() => {
       if (!state.connected && state.connecting && idx + 1 < BROKERS.length) {
         try { client.end(true); } catch (_) {}
-        connectMqttBroker(room, idx + 1);
+        connectMqttBroker(idx + 1);
       }
     }, 6500);
 
@@ -1399,10 +1509,12 @@
       clearTimeout(state.fallbackTimer);
       state.connecting = false;
       state.connected = true;
-      client.subscribe(topic, { qos: 0 }, () => {
-        publishMessage({ t: "hello", role: state.role });
-        updateStatusUI();
-      });
+      subscribeCode(state.homeCode);
+      if (state.targetCode) {
+        subscribeCode(state.targetCode);
+        publishMessage({ t: "hello" }, state.targetCode);
+      }
+      updateStatusUI();
     });
 
     client.on("message", (_t, payload) => {
@@ -1413,38 +1525,43 @@
       if (!state.connected && idx + 1 < BROKERS.length) {
         clearTimeout(state.fallbackTimer);
         try { client.end(true); } catch (_) {}
-        connectMqttBroker(room, idx + 1);
+        connectMqttBroker(idx + 1);
       }
     });
   }
 
-  function connectToRoom(rawCode) {
-    const normalized = normalizeRoomCode(rawCode);
-    if (normalized.length !== 4) {
-      roomInput.focus();
-      return;
-    }
+  function startSession(newHomeCode) {
+    const code = normalizeRoomCode(newHomeCode);
+    if (code.length !== 4) return;
 
-    disconnectRoom();
-    state.roomCode = normalized;
-    roomInput.value = normalized;
+    disconnectSocket();
+    state.homeCode = code;
     state.connecting = true;
     updateStatusUI();
 
     try {
-      state.bc = new BroadcastChannel(`qvf-screen-prank-${normalized}`);
-      state.bc.onmessage = (ev) => handleIncoming(ev.data);
+      state.homeBc = new BroadcastChannel(`qvf-screen-prank-${code}`);
+      state.homeBc.onmessage = (ev) => handleIncoming(ev.data);
     } catch (_) {}
 
+    if (state.targetCode && state.targetCode !== code) {
+      try {
+        state.targetBc = new BroadcastChannel(`qvf-screen-prank-${state.targetCode}`);
+        state.targetBc.onmessage = (ev) => handleIncoming(ev.data);
+      } catch (_) {}
+    }
+
     state.heartbeatTimer = setInterval(() => {
-      if (state.connected) publishMessage({ t: "hello", role: state.role });
+      if (state.connected && state.targetCode) {
+        publishMessage({ t: "hello" }, state.targetCode);
+      }
     }, 7000);
 
     state.presenceTimer = setInterval(() => {
       const cutoff = Date.now() - 18000;
       let changed = false;
-      state.peers.forEach((ts, id) => {
-        if (ts < cutoff) {
+      state.peers.forEach((info, id) => {
+        if (info.ts < cutoff) {
           state.peers.delete(id);
           changed = true;
         }
@@ -1452,22 +1569,7 @@
       if (changed) updateStatusUI();
     }, 5000);
 
-    connectMqttBroker(normalized, 0);
-  }
-
-  // UI interactions
-  function setRole(role) {
-    state.role = role;
-    modeControlBtn.classList.toggle("active", role === "control");
-    modeReceiveBtn.classList.toggle("active", role === "receive");
-    controllerSection.hidden = role !== "control";
-    receiveSection.hidden = role !== "receive";
-    if (role === "control") {
-      setTimeout(resizePad, 0);
-    }
-    if (state.connected) {
-      publishMessage({ t: "hello", role });
-    }
+    connectMqttBroker(0);
   }
 
   function setTool(tool) {
@@ -1502,10 +1604,10 @@
 
   function sendAttack(payload) {
     drawPreviewOnPad(payload);
-    if (state.connected) {
-      publishMessage(payload);
+    if (state.connected && state.targetCode.length === 4) {
+      publishMessage(payload, state.targetCode);
     } else {
-      // Allow immediate local fun preview if not yet connected
+      // Allow immediate local fun preview when not yet linked to a friend
       if (payload.t === "smash") applySmashEffect(payload.x, payload.y, payload.seed);
       else if (payload.t === "paint") applyPaintEffect(payload.x, payload.y, payload.color, payload.size, payload.seed);
       else if (payload.t === "scratch") applyScratchEffect(payload.x1, payload.y1, payload.x2, payload.y2, payload.seed);
@@ -1595,11 +1697,7 @@
   triggerBtn.addEventListener("click", () => {
     const opening = panel.hidden;
     panel.hidden = !opening;
-    if (opening && !roomInput.value.trim()) {
-      roomInput.value = generateFourDigits();
-      updateStatusUI();
-    }
-    if (opening && state.role === "control") {
+    if (opening) {
       setTimeout(resizePad, 0);
     }
   });
@@ -1610,16 +1708,11 @@
 
   randomBtn.addEventListener("click", () => {
     const nextCode = generateFourDigits();
-    roomInput.value = nextCode;
-    updateStatusUI();
-    connectToRoom(nextCode);
+    startSession(nextCode);
   });
 
   copyBtn.addEventListener("click", async () => {
-    let code = normalizeRoomCode(roomInput.value);
-    if (code.length !== 4) code = generateFourDigits();
-    roomInput.value = code;
-    updateStatusUI();
+    const code = state.homeCode || generateFourDigits();
     const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -1631,31 +1724,34 @@
   });
 
   connectBtn.addEventListener("click", () => {
-    if (state.connected || state.connecting) {
-      disconnectRoom();
+    if (state.targetCode) {
+      clearTargetCode();
     } else {
-      connectToRoom(roomInput.value || generateFourDigits());
+      const code = normalizeRoomCode(roomInput.value);
+      if (code.length === 4) {
+        setTargetCode(code);
+      } else {
+        roomInput.focus();
+      }
     }
   });
 
   roomInput.addEventListener("input", () => {
     const code = normalizeRoomCode(roomInput.value);
     roomInput.value = code;
-    updateStatusUI();
-    if (code.length === 4 && code !== state.roomCode) {
-      connectToRoom(code);
+    if (code.length === 4 && code !== state.targetCode) {
+      setTargetCode(code);
+    } else if (code.length === 0 && state.targetCode) {
+      clearTargetCode();
     }
   });
 
   roomInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      connectToRoom(roomInput.value);
+      setTargetCode(roomInput.value);
     }
   });
-
-  modeControlBtn.addEventListener("click", () => setRole("control"));
-  modeReceiveBtn.addEventListener("click", () => setRole("receive"));
 
   toolButtons.forEach((btn) => {
     btn.addEventListener("click", () => setTool(btn.getAttribute("data-prank-tool")));
@@ -1713,14 +1809,14 @@
         }
       }
 
-      // Dropped onto desktop/viewport -> spawn moving stickman right there (and sync if connected)
+      // Dropped onto desktop/viewport -> spawn moving stickman right there (and sync if linked)
       const nx = Number(Math.max(0.03, Math.min(0.97, clientX / window.innerWidth)).toFixed(4));
       const ny = Number(Math.max(0.06, Math.min(0.95, clientY / window.innerHeight)).toFixed(4));
       const seed = Math.floor(Math.random() * 1e9);
       spawnStickman(nx, ny, seed);
-      if (state.connected) {
+      if (state.connected && state.targetCode.length === 4) {
         drawPreviewOnPad({ t: "stickman", x: nx, y: ny, seed });
-        publishMessage({ t: "stickman", x: nx, y: ny, seed });
+        publishMessage({ t: "stickman", x: nx, y: ny, seed }, state.targetCode);
       }
     };
 
@@ -1750,9 +1846,9 @@
       } else if (state.tool === "stickman") {
         const seed = Math.floor(Math.random() * 1e9);
         spawnStickman(rx, ry, seed);
-        if (state.connected) {
+        if (state.connected && state.targetCode.length === 4) {
           drawPreviewOnPad({ t: "stickman", x: rx, y: ry, seed });
-          publishMessage({ t: "stickman", x: rx, y: ry, seed });
+          publishMessage({ t: "stickman", x: rx, y: ry, seed }, state.targetCode);
         }
       } else {
         const rx2 = Number(Math.max(0.08, Math.min(0.92, rx + (Math.random() - 0.5) * 0.36)).toFixed(4));
@@ -1764,13 +1860,12 @@
 
   function handleClear() {
     clearScreenEffects();
-    if (state.connected) {
-      publishMessage({ t: "clear" });
+    if (state.connected && state.targetCode.length === 4) {
+      publishMessage({ t: "clear" }, state.targetCode);
     }
   }
 
   if (clearBtn) clearBtn.addEventListener("click", handleClear);
-  if (clearLocalBtn) clearLocalBtn.addEventListener("click", handleClear);
 
   if (soundToggleBtn) {
     soundToggleBtn.addEventListener("click", () => {
@@ -1780,22 +1875,20 @@
   }
 
   window.addEventListener("beforeunload", () => {
-    if (state.connected) publishMessage({ t: "bye" });
+    if (state.connected && state.targetCode) {
+      publishMessage({ t: "bye" }, state.targetCode);
+    }
   });
 
-  // Init defaults & ?room= auto-connect
+  // Init defaults & ?room= auto-link
   setTool("smash");
+  const myId = generateFourDigits();
   const params = new URLSearchParams(window.location.search);
   const urlRoom = normalizeRoomCode(params.get("room"));
-  if (urlRoom.length === 4) {
+  if (urlRoom.length === 4 && urlRoom !== myId) {
+    state.targetCode = urlRoom;
     roomInput.value = urlRoom;
-    setRole("receive");
-    connectToRoom(urlRoom);
-  } else {
-    const autoCode = generateFourDigits();
-    roomInput.value = autoCode;
-    setRole("control");
-    connectToRoom(autoCode);
   }
+  startSession(myId);
   updateStatusUI();
 })();

@@ -2423,6 +2423,17 @@ body.prank-shake {
     letter-spacing: 0.01em;
 }
 
+.prank-my-id {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    padding: 3px 8px;
+    border-radius: 8px;
+    background: #eef2ff;
+    color: #1e293b;
+}
+
 .prank-status-pill {
     font-size: 10px;
     font-weight: 700;
@@ -2740,8 +2751,9 @@ body.prank-shake {
 <div id="prankPanel" hidden role="dialog" aria-label="Screen Control">
     <div class="prank-head">
         <div class="prank-head-left">
-            <span>Screen Link</span>
-            <span class="prank-status-pill" id="prankStatusText">Offline</span>
+            <span>My ID</span>
+            <span class="prank-my-id" id="prankMyIdBadge">0000</span>
+            <span class="prank-status-pill" id="prankStatusText">Ready</span>
         </div>
         <button type="button" class="prank-close-btn" id="prankCloseBtn" aria-label="Close">✕</button>
     </div>
@@ -2751,21 +2763,16 @@ body.prank-shake {
             type="text"
             id="prankRoomInput"
             class="prank-room-input"
-            placeholder="0000"
+            placeholder="Friend ID"
             maxlength="4"
             inputmode="numeric"
             pattern="[0-9]{4}"
             spellcheck="false"
             autocomplete="off"
         >
-        <button type="button" class="prank-icon-btn" id="prankRandomBtn" title="New 4-digit code">🎲</button>
-        <button type="button" class="prank-icon-btn" id="prankCopyBtn" title="Copy friend link">🔗</button>
-        <button type="button" class="prank-connect-btn" id="prankConnectBtn">Connect</button>
-    </div>
-
-    <div class="prank-mode-row">
-        <button type="button" class="prank-seg-btn active" id="prankModeControl">🎯 Control</button>
-        <button type="button" class="prank-seg-btn" id="prankModeReceive">📺 My Screen</button>
+        <button type="button" class="prank-icon-btn" id="prankRandomBtn" title="New My ID">🎲</button>
+        <button type="button" class="prank-icon-btn" id="prankCopyBtn" title="Copy My Link">🔗</button>
+        <button type="button" class="prank-connect-btn" id="prankConnectBtn">Link</button>
     </div>
 
     <div id="prankControllerSection">
@@ -2804,15 +2811,6 @@ body.prank-shake {
             <button type="button" class="prank-mini-btn" id="prankRandomHitBtn">⚡ Random Hit</button>
             <button type="button" class="prank-mini-btn" id="prankClearBtn">🧹 Clear</button>
             <button type="button" class="prank-icon-btn" id="prankSoundToggle" title="Toggle sound" style="height:28px;width:28px;">🔊</button>
-        </div>
-    </div>
-
-    <div id="prankReceiveSection" hidden>
-        <div class="prank-receive-note">
-            Share your 4-digit code or 🔗 link with a friend. When they connect and attack, cracks, paint, and scratches appear live on this screen.
-        </div>
-        <div class="prank-footer-row">
-            <button type="button" class="prank-mini-btn" id="prankClearLocalBtn">🧹 Clear Screen</button>
         </div>
     </div>
 </div>
