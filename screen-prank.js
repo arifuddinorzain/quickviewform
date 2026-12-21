@@ -48,6 +48,10 @@
   const moveLeftBtn = document.getElementById("prankMoveLeftBtn");
   const moveRightBtn = document.getElementById("prankMoveRightBtn");
   const archeryResetBtn = document.getElementById("prankArcheryResetBtn");
+  const resultOverlay = document.getElementById("prankResultOverlay");
+  const resultWordEl = document.getElementById("prankResultWord");
+  const resultSubEl = document.getElementById("prankResultSub");
+  const bloodDripsEl = document.getElementById("prankBloodDrips");
 
   if (!triggerBtn || !panel || !overlayCanvas) return;
 
@@ -1201,30 +1205,67 @@
     }
   }
 
+  let resultHideTimer = null;
+  let resultFadeTimer = null;
+
+  function showResultDOMBanner(kind) {
+    if (!resultOverlay || !resultWordEl || !resultSubEl) return;
+    clearTimeout(resultHideTimer);
+    clearTimeout(resultFadeTimer);
+
+    resultOverlay.classList.remove("is-loser", "is-winner", "show");
+    resultOverlay.classList.add(kind === "lose" ? "is-loser" : "is-winner");
+    resultWordEl.textContent = kind === "lose" ? "LOSER!!" : "WINNER!!";
+    resultSubEl.textContent =
+      kind === "lose" ? "You got knocked out! Respawning..." : "Direct KO! Victory!";
+
+    if (bloodDripsEl) {
+      bloodDripsEl.innerHTML = "";
+      if (kind === "lose") {
+        bloodDripsEl.hidden = false;
+        const positions = [8, 18, 28, 41, 53, 64, 76, 88];
+        positions.forEach((pct, i) => {
+          const drip = document.createElement("span");
+          drip.className = "prank-blood-drip";
+          drip.style.left = pct + "%";
+          drip.style.width = (5 + (i % 3) * 2) + "px";
+          drip.style.setProperty("--drip-h", (34 + ((i * 23) % 52)) + "px");
+          drip.style.animationDelay = ((i % 4) * 0.08) + "s";
+          bloodDripsEl.appendChild(drip);
+        });
+      } else {
+        bloodDripsEl.hidden = true;
+      }
+    }
+
+    resultOverlay.hidden = false;
+    void resultOverlay.offsetWidth;
+    resultOverlay.classList.add("show");
+
+    resultFadeTimer = setTimeout(() => {
+      resultOverlay.classList.remove("show");
+    }, 2200);
+    resultHideTimer = setTimeout(() => {
+      resultOverlay.hidden = true;
+    }, 2500);
+  }
+
   function triggerArcheryResult(kind) {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const a = state.archery;
 
+    showResultDOMBanner(kind);
+
     if (kind === "lose") {
-      const drips = [];
-      for (let i = 0; i < 12; i++) {
-        drips.push({
-          ox: (i - 5.5) * 32 + (Math.random() - 0.5) * 14,
-          len: 12 + Math.random() * 18,
-          maxLen: 48 + Math.random() * 88,
-          speed: 0.7 + Math.random() * 1.4,
-          width: 3 + Math.random() * 4.5
-        });
-      }
-      a.banner = { kind: "lose", timer: 170, maxTimer: 170, drips };
-      // Extra blood splats around screen edges on KO
+      a.banner = { kind: "lose", timer: 150, maxTimer: 150, drips: [] };
+      // Extra blood splats around screen on KO
       spawnBloodSpread(w * 0.5, h * 0.44, 0, 1, true);
       spawnBloodSpread(w * 0.24, h * 0.34, -1, 0.5, false);
       spawnBloodSpread(w * 0.76, h * 0.36, 1, 0.5, false);
       playSound("lose");
     } else {
-      a.banner = { kind: "win", timer: 170, maxTimer: 170, drips: [] };
+      a.banner = { kind: "win", timer: 150, maxTimer: 150, drips: [] };
       const confettiCols = ["#f59e0b", "#ef4444", "#3b82f6", "#10b981", "#a855f7", "#fde047"];
       for (let i = 0; i < 60; i++) {
         const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.8;
@@ -1600,9 +1641,9 @@
       }
 
       // Hit check: incoming friend arrow hitting MY archer
-      if (arr.owner === "friend") {
+      if (arr.owner === "friend" && a.myHp > 0) {
         const myAx = a.myX * w;
-        if (Math.abs(ax - myAx) < 20 && ay >= floorY - 58 && ay <= floorY + 2) {
+        if (Math.abs(ax - myAx) < 26 && ay >= floorY - 62 && ay <= floorY + 4) {
           a.myHp = Math.max(0, a.myHp - 25);
           a.hitFlash = 1;
           playSound("arrow_hit");
@@ -1619,7 +1660,7 @@
               a.myHp = 100;
               updateArcheryUI();
               syncArcherState();
-            }, 2200);
+            }, 2500);
           }
           updateArcheryUI();
           a.arrows.splice(i, 1);
@@ -1628,9 +1669,9 @@
       }
 
       // Hit check: solo dummy target when unpaired
-      if (arr.owner === "me" && !isPaired) {
+      if (arr.owner === "me" && !isPaired && a.dummyHp > 0) {
         const dx = a.dummyX * w;
-        if (Math.abs(ax - dx) < 20 && ay >= floorY - 58 && ay <= floorY + 2) {
+        if (Math.abs(ax - dx) < 26 && ay >= floorY - 62 && ay <= floorY + 4) {
           a.dummyHp = Math.max(0, a.dummyHp - 25);
           a.score += 1;
           a.dummyHitFlash = 1;
@@ -1761,114 +1802,6 @@
       ctx.fillText(p.text, p.x, p.y);
       ctx.restore();
     });
-
-    // Draw LOSER!! / WINNER!! overlay banner
-    if (a.banner) {
-      const b = a.banner;
-      const age = b.maxTimer - b.timer;
-      const fadeIn = Math.min(1, age / 10);
-      const fadeOut = Math.min(1, b.timer / 24);
-      const alpha = Math.min(fadeIn, fadeOut);
-      const cx = w * 0.5;
-      const cy = h * 0.44;
-      const fontSize = Math.max(48, Math.min(104, Math.round(w * 0.095)));
-
-      ctx.save();
-      ctx.globalAlpha = alpha;
-
-      if (b.kind === "lose") {
-        // Bloody crimson edge vignette
-        const vig = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.18, cx, cy, Math.max(w, h) * 0.72);
-        vig.addColorStop(0, "rgba(127, 29, 29, 0)");
-        vig.addColorStop(1, "rgba(153, 27, 27, 0.36)");
-        ctx.fillStyle = vig;
-        ctx.fillRect(0, 0, w, h);
-
-        const popScale = age < 12 ? 1.25 - (age / 12) * 0.25 : 1;
-        ctx.translate(cx, cy);
-        ctx.scale(popScale, popScale);
-
-        ctx.font = `900 ${fontSize}px Inter, Arial, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-
-        // Animated blood drips hanging directly from the LOSER!! letters
-        const baseDropY = fontSize * 0.34;
-        b.drips.forEach((d) => {
-          const dx = d.ox * (fontSize / 78);
-          ctx.fillStyle = "#b91c1c";
-          ctx.strokeStyle = "#991b1b";
-          ctx.lineWidth = d.width;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(dx, baseDropY - 6);
-          ctx.lineTo(dx, baseDropY + d.len);
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.arc(dx, baseDropY + d.len, d.width * 0.75, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
-          ctx.beginPath();
-          ctx.arc(dx - d.width * 0.2, baseDropY + d.len - d.width * 0.2, Math.max(0.8, d.width * 0.22), 0, Math.PI * 2);
-          ctx.fill();
-        });
-
-        // Dark blood outline + wet crimson gradient fill
-        ctx.shadowColor = "rgba(127, 29, 29, 0.55)";
-        ctx.shadowBlur = 18;
-        ctx.lineWidth = Math.max(5, fontSize * 0.08);
-        ctx.strokeStyle = "#450a0a";
-        ctx.strokeText("LOSER!!", 0, 0);
-
-        const grad = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
-        grad.addColorStop(0, "#ef4444");
-        grad.addColorStop(0.55, "#b91c1c");
-        grad.addColorStop(1, "#7f1d1d");
-        ctx.fillStyle = grad;
-        ctx.fillText("LOSER!!", 0, 0);
-
-        ctx.shadowBlur = 0;
-        ctx.font = "800 15px Inter, Arial, sans-serif";
-        ctx.fillStyle = "#7f1d1d";
-        ctx.fillText("You got knocked out! Respawning...", 0, fontSize * 0.78);
-      } else {
-        // Golden celebration glow
-        const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(w, h) * 0.45);
-        glow.addColorStop(0, "rgba(253, 224, 71, 0.28)");
-        glow.addColorStop(1, "rgba(245, 158, 11, 0)");
-        ctx.fillStyle = glow;
-        ctx.fillRect(0, 0, w, h);
-
-        const bounce = age < 14 ? 0.6 + (age / 14) * 0.48 : 1 + Math.sin(age * 0.15) * 0.025;
-        ctx.translate(cx, cy);
-        ctx.scale(bounce, bounce);
-
-        ctx.font = `900 ${fontSize}px Inter, Arial, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-
-        ctx.shadowColor = "rgba(245, 158, 11, 0.45)";
-        ctx.shadowBlur = 22;
-        ctx.lineWidth = Math.max(5, fontSize * 0.08);
-        ctx.strokeStyle = "#172033";
-        ctx.strokeText("WINNER!!", 0, 0);
-
-        const grad = ctx.createLinearGradient(0, -fontSize * 0.5, 0, fontSize * 0.5);
-        grad.addColorStop(0, "#fef08a");
-        grad.addColorStop(0.5, "#f59e0b");
-        grad.addColorStop(1, "#ea580c");
-        ctx.fillStyle = grad;
-        ctx.fillText("WINNER!!", 0, 0);
-
-        ctx.shadowBlur = 0;
-        ctx.font = "800 15px Inter, Arial, sans-serif";
-        ctx.fillStyle = "#172033";
-        ctx.fillText("Direct KO! Victory!", 0, fontSize * 0.72);
-      }
-
-      ctx.restore();
-    }
   }
 
   function drawArcheryPadPreview() {
