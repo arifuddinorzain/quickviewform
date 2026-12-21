@@ -41,6 +41,13 @@
   const stickmanDock = document.getElementById("prankStickmanDock");
   const stickmanHandle = document.getElementById("prankStickmanHandle");
   const stickmanGhost = document.getElementById("prankStickmanGhost");
+  const archeryBar = document.getElementById("prankArcheryBar");
+  const myHpBadge = document.getElementById("prankMyHpBadge");
+  const enemyHpBadge = document.getElementById("prankEnemyHpBadge");
+  const archeryScoreEl = document.getElementById("prankArcheryScore");
+  const moveLeftBtn = document.getElementById("prankMoveLeftBtn");
+  const moveRightBtn = document.getElementById("prankMoveRightBtn");
+  const archeryResetBtn = document.getElementById("prankArcheryResetBtn");
 
   if (!triggerBtn || !panel || !overlayCanvas) return;
 
@@ -77,7 +84,30 @@
     padLast: null,
     lastScratchSent: 0,
     lastPaintSent: 0,
-    seenMsgIds: new Set()
+    seenMsgIds: new Set(),
+    archery: {
+      active: false,
+      myX: 0.18,
+      myHp: 100,
+      friendX: 0.8,
+      friendHp: 100,
+      friendActive: false,
+      score: 0,
+      aimAngle: -0.45,
+      aimPower: 0.72,
+      drawing: false,
+      recoil: 0,
+      hitFlash: 0,
+      moveDir: 0,
+      walkPhase: 0,
+      dummyX: 0.8,
+      dummyHp: 100,
+      dummyHitFlash: 0,
+      dummyDir: 1,
+      arrows: [],
+      stuckArrows: [],
+      popups: []
+    }
   };
 
   // Seeded PRNG so cracks/splats stay consistent if needed
@@ -269,6 +299,48 @@
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
         noise.connect(bp).connect(g).connect(ctx.destination);
         noise.start(now);
+      } else if (type === "bow") {
+        // Bowstring twang
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(210, now);
+        osc.frequency.exponentialRampToValueAtTime(95, now + 0.12);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.15);
+
+        // Airy arrow whoosh
+        const bufSize = Math.floor(ctx.sampleRate * 0.12);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.04));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(1800, now);
+        bp.frequency.exponentialRampToValueAtTime(750, now + 0.11);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.14, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        noise.connect(bp).connect(ng).connect(ctx.destination);
+        noise.start(now);
+      } else if (type === "arrow_hit") {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(180, now);
+        osc.frequency.exponentialRampToValueAtTime(55, now + 0.11);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
       }
     } catch (_) {
       // Ignore audio restrictions
@@ -1022,6 +1094,665 @@
     ctx.restore();
   }
 
+  // =========================================================
+  // CROSS-SCREEN ARCHERY ENGINE
+  // =========================================================
+  const ARCHERY_GRAVITY_NORM = 0.00046; // normalized screen-heights / frame^2
+
+  function getDefaultArcherX() {
+    if (state.targetCode && state.homeCode > state.targetCode) return 0.8;
+    return 0.18;
+  }
+
+  function updateArcheryUI() {
+    if (!archeryBar) return;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+    if (myHpBadge) myHpBadge.textContent = `You ${state.archery.myHp}`;
+    if (enemyHpBadge) {
+      const targetHp = isPaired ? state.archery.friendHp : state.archery.dummyHp;
+      enemyHpBadge.textContent = `${isPaired ? "Friend" : "Dummy"} ${targetHp}`;
+    }
+    if (archeryScoreEl) archeryScoreEl.textContent = `Hits ${state.archery.score}`;
+  }
+
+  function syncArcherState() {
+    if (state.connected && state.targetCode.length === 4) {
+      publishMessage({
+        t: "archer_state",
+        active: state.archery.active,
+        xNorm: Number(state.archery.myX.toFixed(4)),
+        hp: state.archery.myHp
+      }, state.targetCode);
+    }
+  }
+
+  function addArcheryPopup(x, y, text, color) {
+    state.archery.popups.push({ x, y, text, color, alpha: 1, vy: -1.1 });
+  }
+
+  function shootMyArrow() {
+    const a = state.archery;
+    if (!a.active) a.active = true;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const shoulderX = a.myX * w;
+    const shoulderY = h - 50;
+
+    // Speed scales with screen width/height so arrows arc smoothly across screens
+    const speedNorm = 0.011 + a.aimPower * 0.015;
+    const vxNorm = Math.cos(a.aimAngle) * speedNorm;
+    const vyNorm = Math.sin(a.aimAngle) * speedNorm * (w / Math.max(h, 400)) * 0.92;
+
+    a.arrows.push({
+      xNorm: (shoulderX + Math.cos(a.aimAngle) * 20) / w,
+      yNorm: (shoulderY + Math.sin(a.aimAngle) * 20) / h,
+      vxNorm,
+      vyNorm,
+      owner: "me",
+      color: "#2563eb",
+      trail: []
+    });
+
+    a.recoil = 1;
+    playSound("bow");
+    syncArcherState();
+    startAnimLoop();
+  }
+
+  function spawnIncomingArrow(msg) {
+    const a = state.archery;
+    if (!a.active) {
+      a.active = true;
+      a.myX = getDefaultArcherX();
+    }
+    const enterX = msg.side === "right" ? 0.995 : 0.005;
+    a.arrows.push({
+      xNorm: enterX,
+      yNorm: Math.max(0.03, Math.min(0.94, msg.yNorm)),
+      vxNorm: msg.vxNorm,
+      vyNorm: msg.vyNorm,
+      owner: "friend",
+      color: "#ef4444",
+      trail: []
+    });
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    addArcheryPopup(enterX * w + (enterX < 0.5 ? 58 : -58), Math.max(50, msg.yNorm * h), "Incoming!", "#ef4444");
+    playSound("bow");
+    startAnimLoop();
+  }
+
+  function drawArcherChar(ctx, x, floorY, opts) {
+    const {
+      dir,
+      aimAngle,
+      drawPower,
+      drawing,
+      recoil,
+      hitFlash,
+      walkPhase,
+      moving,
+      color,
+      label,
+      hp
+    } = opts;
+
+    ctx.save();
+    ctx.translate(x, floorY);
+
+    // Shadow
+    ctx.fillStyle = "rgba(15, 23, 42, 0.2)";
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 16, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // HP bar + label above archer
+    const barW = 42;
+    const barY = -72;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.fillRect(-barW / 2 - 1, barY - 1, barW + 2, 7);
+    ctx.fillStyle = hp > 40 ? color : "#ef4444";
+    ctx.fillRect(-barW / 2, barY, barW * (Math.max(0, hp) / 100), 5);
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.25)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-barW / 2 - 1, barY - 1, barW + 2, 7);
+
+    ctx.font = "700 10px Inter, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#172033";
+    ctx.fillText(label, 0, barY - 5);
+
+    const strokeCol = hitFlash > 0.2 ? "#ef4444" : "#172033";
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    const bob = moving ? Math.abs(Math.sin(walkPhase)) * 2.5 : Math.sin(performance.now() * 0.004) * 0.8;
+    const hipY = -22 - bob;
+    const shoulderY = -40 - bob;
+    const headY = -49 - bob;
+
+    // Legs
+    if (moving) {
+      const stride = Math.sin(walkPhase) * 9;
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(stride, 0);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(-stride, 0);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(-7, 0);
+      ctx.moveTo(0, hipY);
+      ctx.lineTo(7, 0);
+      ctx.stroke();
+    }
+
+    // Quiver on back
+    ctx.save();
+    ctx.translate(-dir * 4, shoulderY + 6);
+    ctx.rotate(-dir * 0.35);
+    ctx.fillStyle = "#78350f";
+    ctx.fillRect(-3, -10, 6, 16);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-1, -10);
+    ctx.lineTo(-2, -15);
+    ctx.moveTo(2, -10);
+    ctx.lineTo(3, -15);
+    ctx.stroke();
+    ctx.restore();
+
+    // Torso
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, hipY);
+    ctx.lineTo(0, shoulderY);
+    ctx.stroke();
+
+    // Head + Archer Bandana
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0, headY, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-7, headY - 3);
+    ctx.lineTo(7, headY - 3);
+    ctx.stroke();
+    // Bandana tail
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-dir * 7, headY - 3);
+    ctx.lineTo(-dir * 13, headY);
+    ctx.stroke();
+
+    // Eyes
+    ctx.fillStyle = "#172033";
+    ctx.beginPath();
+    ctx.arc(dir * 2.5 - 1.5, headY + 0.5, 1.1, 0, Math.PI * 2);
+    ctx.arc(dir * 2.5 + 1.5, headY + 0.5, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bow arm & Bow oriented along aimAngle
+    ctx.save();
+    ctx.translate(0, shoulderY);
+    ctx.rotate(aimAngle);
+
+    const pull = drawing ? drawPower * 10 : recoil > 0 ? -recoil * 3 : 2;
+    const bowX = 16;
+
+    // Front arm holding bow
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(bowX, 0);
+    ctx.stroke();
+
+    // Pulling arm
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(bowX - 6 - pull, 4);
+    ctx.stroke();
+
+    // Curved Bow limbs
+    ctx.strokeStyle = "#92400e";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(bowX - 4, -15);
+    ctx.quadraticCurveTo(bowX + 6, 0, bowX - 4, 15);
+    ctx.stroke();
+
+    // Bowstring
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(bowX - 4, -15);
+    ctx.lineTo(bowX - 4 - pull, 0);
+    ctx.lineTo(bowX - 4, 15);
+    ctx.stroke();
+
+    // Nocked arrow when aiming
+    if (drawing || recoil <= 0.1) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bowX - 4 - pull, 0);
+      ctx.lineTo(bowX + 13 - pull * 0.4, 0);
+      ctx.stroke();
+      ctx.fillStyle = "#475569";
+      ctx.beginPath();
+      ctx.moveTo(bowX + 16 - pull * 0.4, 0);
+      ctx.lineTo(bowX + 11 - pull * 0.4, -3);
+      ctx.lineTo(bowX + 11 - pull * 0.4, 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawFlyingArrow(ctx, x, y, angle, color, trail, w, h) {
+    // Motion trail
+    if (trail && trail.length > 1) {
+      ctx.save();
+      for (let i = 1; i < trail.length; i++) {
+        const p0 = trail[i - 1];
+        const p1 = trail[i];
+        const alpha = (i / trail.length) * 0.45;
+        ctx.strokeStyle = color === "#2563eb"
+          ? `rgba(37, 99, 235, ${alpha})`
+          : `rgba(239, 68, 68, ${alpha})`;
+        ctx.lineWidth = 2 * (i / trail.length);
+        ctx.beginPath();
+        ctx.moveTo(p0.xNorm * w, p0.yNorm * h);
+        ctx.lineTo(p1.xNorm * w, p1.yNorm * h);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Shaft
+    ctx.strokeStyle = "#78350f";
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-16, 0);
+    ctx.lineTo(10, 0);
+    ctx.stroke();
+
+    // Fletching feathers
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-13, 0);
+    ctx.lineTo(-18, -4);
+    ctx.moveTo(-13, 0);
+    ctx.lineTo(-18, 4);
+    ctx.stroke();
+
+    // Sharp metallic arrowhead
+    ctx.fillStyle = "#334155";
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.lineTo(8, -3.5);
+    ctx.lineTo(8, 3.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function updateArchery(w, h) {
+    const a = state.archery;
+    if (!a.active && a.arrows.length === 0 && a.stuckArrows.length === 0 && a.popups.length === 0) {
+      return;
+    }
+
+    const floorY = h - 14;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+
+    // Move my archer
+    if (a.moveDir !== 0) {
+      a.myX = Math.max(0.06, Math.min(0.94, a.myX + a.moveDir * 0.0055));
+      a.walkPhase += 0.3;
+      if (Math.random() < 0.15) syncArcherState();
+    }
+    if (a.recoil > 0) a.recoil = Math.max(0, a.recoil - 0.1);
+    if (a.hitFlash > 0) a.hitFlash = Math.max(0, a.hitFlash - 0.08);
+    if (a.dummyHitFlash > 0) a.dummyHitFlash = Math.max(0, a.dummyHitFlash - 0.08);
+
+    // Gentle target dummy patrol when solo
+    if (a.active && !isPaired) {
+      a.dummyX += a.dummyDir * 0.0012;
+      if (a.dummyX > 0.88) a.dummyDir = -1;
+      if (a.dummyX < 0.65) a.dummyDir = 1;
+    }
+
+    // Update flying arrows
+    for (let i = a.arrows.length - 1; i >= 0; i--) {
+      const arr = a.arrows[i];
+      arr.trail.push({ xNorm: arr.xNorm, yNorm: arr.yNorm });
+      if (arr.trail.length > 10) arr.trail.shift();
+
+      arr.xNorm += arr.vxNorm;
+      arr.yNorm += arr.vyNorm;
+      arr.vyNorm += ARCHERY_GRAVITY_NORM;
+
+      const ax = arr.xNorm * w;
+      const ay = arr.yNorm * h;
+      const ang = Math.atan2(arr.vyNorm * h, arr.vxNorm * w);
+
+      // Cross-screen handoff when my arrow exits left or right edge while paired!
+      if (arr.owner === "me" && isPaired && (arr.xNorm >= 1.0 || arr.xNorm <= 0.0)) {
+        const enterSide = arr.xNorm >= 1.0 ? "left" : "right";
+        publishMessage({
+          t: "arrow",
+          side: enterSide,
+          yNorm: Number(arr.yNorm.toFixed(4)),
+          vxNorm: Number(arr.vxNorm.toFixed(5)),
+          vyNorm: Number(arr.vyNorm.toFixed(5))
+        }, state.targetCode);
+        addArcheryPopup(enterSide === "left" ? w - 48 : 48, Math.max(40, Math.min(h - 40, ay)), "→ Sent!", "#2563eb");
+        a.arrows.splice(i, 1);
+        continue;
+      }
+
+      // Remove out-of-bounds arrows when solo
+      if (arr.xNorm > 1.08 || arr.xNorm < -0.08) {
+        a.arrows.splice(i, 1);
+        continue;
+      }
+
+      // Hit check: incoming friend arrow hitting MY archer
+      if (arr.owner === "friend") {
+        const myAx = a.myX * w;
+        if (Math.abs(ax - myAx) < 20 && ay >= floorY - 58 && ay <= floorY + 2) {
+          a.myHp = Math.max(0, a.myHp - 25);
+          a.hitFlash = 1;
+          playSound("arrow_hit");
+          addArcheryPopup(myAx, floorY - 76, a.myHp === 0 ? "💀 KO!" : "-25 HP!", "#ef4444");
+
+          for (let s = 0; s < 10; s++) {
+            state.particles.push({
+              x: ax,
+              y: ay,
+              vx: (Math.random() - 0.5) * 7,
+              vy: (Math.random() - 0.5) * 7 - 2,
+              size: 2 + Math.random() * 2.5,
+              alpha: 1,
+              kind: "spark"
+            });
+          }
+
+          if (isPaired) {
+            publishMessage({ t: "archer_hit", hp: a.myHp, ko: a.myHp === 0 }, state.targetCode);
+          }
+
+          if (a.myHp === 0) {
+            setTimeout(() => {
+              a.myHp = 100;
+              updateArcheryUI();
+              syncArcherState();
+            }, 1600);
+          }
+          updateArcheryUI();
+          a.arrows.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Hit check: solo dummy target when unpaired
+      if (arr.owner === "me" && !isPaired) {
+        const dx = a.dummyX * w;
+        if (Math.abs(ax - dx) < 20 && ay >= floorY - 58 && ay <= floorY + 2) {
+          a.dummyHp = Math.max(0, a.dummyHp - 25);
+          a.score += 1;
+          a.dummyHitFlash = 1;
+          playSound("arrow_hit");
+          addArcheryPopup(dx, floorY - 76, a.dummyHp === 0 ? "🎯 KO!" : "🎯 HIT!", "#16a34a");
+          for (let s = 0; s < 10; s++) {
+            state.particles.push({
+              x: ax,
+              y: ay,
+              vx: (Math.random() - 0.5) * 7,
+              vy: (Math.random() - 0.5) * 7 - 2,
+              size: 2 + Math.random() * 2.5,
+              alpha: 1,
+              kind: "spark"
+            });
+          }
+          if (a.dummyHp === 0) {
+            setTimeout(() => {
+              a.dummyHp = 100;
+              updateArcheryUI();
+            }, 1200);
+          }
+          updateArcheryUI();
+          a.arrows.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Ground impact -> stick arrow quivering in floor
+      if (ay >= floorY) {
+        a.stuckArrows.push({
+          x: ax,
+          y: floorY,
+          angle: ang,
+          color: arr.color,
+          wobble: 1,
+          life: 240
+        });
+        if (a.stuckArrows.length > 18) a.stuckArrows.shift();
+        a.arrows.splice(i, 1);
+      }
+    }
+
+    // Update stuck arrows
+    for (let i = a.stuckArrows.length - 1; i >= 0; i--) {
+      const sa = a.stuckArrows[i];
+      sa.wobble *= 0.92;
+      sa.life -= 1;
+      if (sa.life <= 0) a.stuckArrows.splice(i, 1);
+    }
+
+    // Update popups
+    for (let i = a.popups.length - 1; i >= 0; i--) {
+      const p = a.popups[i];
+      p.y += p.vy;
+      p.alpha -= 0.018;
+      if (p.alpha <= 0.02) a.popups.splice(i, 1);
+    }
+  }
+
+  function renderArchery(ctx, w, h) {
+    const a = state.archery;
+    const floorY = h - 14;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+
+    // Draw stuck arrows
+    a.stuckArrows.forEach((sa) => {
+      const alpha = Math.min(1, sa.life / 45);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const vib = Math.sin(sa.life * 0.6) * sa.wobble * 0.14;
+      drawFlyingArrow(ctx, sa.x, sa.y - 3, sa.angle + vib, sa.color, null, w, h);
+      ctx.restore();
+    });
+
+    // Draw target dummy when solo & active
+    if (a.active && !isPaired) {
+      drawArcherChar(ctx, a.dummyX * w, floorY, {
+        dir: -1,
+        aimAngle: Math.PI - 0.35,
+        drawPower: 0.4,
+        drawing: false,
+        recoil: 0,
+        hitFlash: a.dummyHitFlash,
+        walkPhase: 0,
+        moving: false,
+        color: "#ef4444",
+        label: "Target",
+        hp: a.dummyHp
+      });
+    }
+
+    // Draw my archer when active
+    if (a.active) {
+      const myDir = Math.cos(a.aimAngle) >= 0 ? 1 : -1;
+      drawArcherChar(ctx, a.myX * w, floorY, {
+        dir: myDir,
+        aimAngle: a.aimAngle,
+        drawPower: a.aimPower,
+        drawing: a.drawing,
+        recoil: a.recoil,
+        hitFlash: a.hitFlash,
+        walkPhase: a.walkPhase,
+        moving: a.moveDir !== 0,
+        color: "#2563eb",
+        label: "You",
+        hp: a.myHp
+      });
+    }
+
+    // Draw flying arrows
+    a.arrows.forEach((arr) => {
+      const ang = Math.atan2(arr.vyNorm * h, arr.vxNorm * w);
+      drawFlyingArrow(ctx, arr.xNorm * w, arr.yNorm * h, ang, arr.color, arr.trail, w, h);
+    });
+
+    // Draw floating hit/sent popups
+    a.popups.forEach((p) => {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.alpha);
+      ctx.font = "800 13px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.restore();
+    });
+  }
+
+  function drawArcheryPadPreview() {
+    if (!padCtx || !padCanvas || state.tool !== "archery") return;
+    resizePad();
+    const rect = padCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const w = rect.width;
+    const h = rect.height;
+    const a = state.archery;
+
+    padCtx.clearRect(0, 0, w, h);
+
+    // Subtle divider indicating screen boundary -> friend's screen (anchored by archer's side)
+    const isRightSide = a.myX <= 0.5;
+    const splitX = isRightSide ? w * 0.52 : w * 0.48;
+    padCtx.save();
+    padCtx.strokeStyle = "rgba(100, 116, 139, 0.25)";
+    padCtx.setLineDash([4, 4]);
+    padCtx.beginPath();
+    padCtx.moveTo(splitX, 6);
+    padCtx.lineTo(splitX, h - 6);
+    padCtx.stroke();
+    padCtx.setLineDash([]);
+
+    padCtx.font = "700 9px Inter, sans-serif";
+    padCtx.fillStyle = "#64748b";
+    padCtx.textAlign = "center";
+    padCtx.fillText(isRightSide ? "Your Screen" : "Friend Screen", splitX * 0.5, 13);
+    padCtx.fillText(isRightSide ? "Friend Screen →" : "← Your Screen", splitX + (w - splitX) * 0.5, 13);
+
+    // Archer marker on your half of the pad
+    const floorY = h - 14;
+    const archerPadX = isRightSide ? a.myX * splitX : splitX + a.myX * (w - splitX);
+    const archerPadY = floorY - 12;
+
+    // Rival marker on friend's half of the pad
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+    const enemyXNorm = isPaired ? a.friendX : a.dummyX;
+    const enemyPadX = isRightSide ? splitX + enemyXNorm * (w - splitX) : enemyXNorm * splitX;
+    padCtx.fillStyle = "#ef4444";
+    padCtx.beginPath();
+    padCtx.arc(enemyPadX, floorY - 8, 4.5, 0, Math.PI * 2);
+    padCtx.fill();
+
+    // Your archer dot
+    padCtx.fillStyle = "#2563eb";
+    padCtx.beginPath();
+    padCtx.arc(archerPadX, archerPadY, 5, 0, Math.PI * 2);
+    padCtx.fill();
+
+    // Dotted trajectory preview extending from your screen across the boundary into friend's screen!
+    const speedNorm = 0.011 + a.aimPower * 0.015;
+    let px = a.myX;
+    let py = (window.innerHeight - 50) / Math.max(1, window.innerHeight);
+    let vx = Math.cos(a.aimAngle) * speedNorm;
+    let vy = Math.sin(a.aimAngle) * speedNorm * (window.innerWidth / Math.max(window.innerHeight, 400)) * 0.92;
+
+    padCtx.fillStyle = "rgba(37, 99, 235, 0.72)";
+    let crossed = false;
+    for (let step = 0; step < 95; step++) {
+      px += vx;
+      py += vy;
+      vy += ARCHERY_GRAVITY_NORM;
+      if (py > 0.98) break;
+
+      let screenHalf = 0;
+      let localX = px;
+      if (isRightSide && px >= 1.0) {
+        crossed = true;
+        screenHalf = 1;
+        localX = px - 1.0;
+      } else if (!isRightSide && px <= 0.0) {
+        crossed = true;
+        screenHalf = -1;
+        localX = 1.0 + px;
+      }
+
+      if (step % 3 === 0) {
+        let drawX;
+        if (isRightSide) {
+          drawX = screenHalf === 1 ? splitX + localX * (w - splitX) : localX * splitX;
+        } else {
+          drawX = screenHalf === -1 ? localX * splitX : splitX + localX * (w - splitX);
+        }
+        if (drawX >= 4 && drawX <= w - 4) {
+          const drawY = Math.max(16, Math.min(floorY, py * h));
+          padCtx.fillStyle = crossed ? "rgba(239, 68, 68, 0.78)" : "rgba(37, 99, 235, 0.72)";
+          padCtx.beginPath();
+          padCtx.arc(drawX, drawY, crossed ? 2.1 : 1.8, 0, Math.PI * 2);
+          padCtx.fill();
+        }
+      }
+      if (localX > 1.05 || localX < -0.05) {
+        if (crossed) break;
+      }
+    }
+
+    // Power pill
+    padCtx.fillStyle = "rgba(23, 32, 51, 0.82)";
+    padCtx.font = "700 10px ui-monospace, monospace";
+    padCtx.textAlign = "right";
+    padCtx.fillText(`${Math.round(a.aimPower * 100)}%`, w - 8, 13);
+
+    padCtx.restore();
+  }
+
   function clearScreenEffects() {
     resizeOverlay();
     decalCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -1029,11 +1760,18 @@
     state.drips = [];
     state.flashes = [];
     state.stickmen = [];
+    state.archery.arrows = [];
+    state.archery.stuckArrows = [];
+    state.archery.popups = [];
+    state.archery.myHp = 100;
+    state.archery.dummyHp = 100;
+    updateArcheryUI();
     overlayCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     if (padCtx && padCanvas) {
       const rect = padCanvas.getBoundingClientRect();
       padCtx.clearRect(0, 0, rect.width || 276, rect.height || 168);
     }
+    if (state.tool === "archery") drawArcheryPadPreview();
   }
 
   function renderFrameOnce() {
@@ -1190,7 +1928,20 @@
         drawStickman(overlayCtx, sm);
       }
 
-      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length) {
+      // Cross-screen Archery duel
+      updateArchery(w, h);
+      renderArchery(overlayCtx, w, h);
+      if (state.tool === "archery" && !panel.hidden && (state.archery.drawing || state.archery.moveDir !== 0)) {
+        drawArcheryPadPreview();
+      }
+
+      const archeryBusy =
+        state.archery.active ||
+        state.archery.arrows.length > 0 ||
+        state.archery.stuckArrows.length > 0 ||
+        state.archery.popups.length > 0;
+
+      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy) {
         requestAnimationFrame(tick);
       } else {
         state.animating = false;
@@ -1328,10 +2079,17 @@
     } catch (_) {}
 
     subscribeCode(next);
+    if (state.archery.active) {
+      state.archery.myX = getDefaultArcherX();
+      state.archery.aimAngle = state.archery.myX > 0.5 ? -(Math.PI - 0.45) : -0.45;
+      updateArcheryUI();
+      if (state.tool === "archery") drawArcheryPadPreview();
+    }
     updateStatusUI();
 
     if (opts.notify !== false && state.connected) {
       publishMessage({ t: "hello" }, next);
+      if (state.archery.active) syncArcherState();
     }
     return true;
   }
@@ -1415,7 +2173,32 @@
     else if (msg.t === "paint") applyPaintEffect(msg.x, msg.y, msg.color, msg.size, msg.seed);
     else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
     else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
-    else if (msg.t === "clear") clearScreenEffects();
+    else if (msg.t === "arrow") spawnIncomingArrow(msg);
+    else if (msg.t === "archer_state") {
+      state.archery.friendX = typeof msg.xNorm === "number" ? msg.xNorm : state.archery.friendX;
+      state.archery.friendHp = typeof msg.hp === "number" ? msg.hp : state.archery.friendHp;
+      state.archery.friendActive = !!msg.active;
+      if (msg.active && !state.archery.active) {
+        state.archery.active = true;
+        state.archery.myX = getDefaultArcherX();
+        startAnimLoop();
+      }
+      updateArcheryUI();
+      if (state.tool === "archery") drawArcheryPadPreview();
+    } else if (msg.t === "archer_hit") {
+      state.archery.friendHp = typeof msg.hp === "number" ? msg.hp : state.archery.friendHp;
+      state.archery.score += 1;
+      playSound("arrow_hit");
+      addArcheryPopup(
+        window.innerWidth * 0.5,
+        80,
+        msg.ko ? "🎯 KO! Friend Down!" : "🎯 Direct Hit!",
+        "#16a34a"
+      );
+      updateArcheryUI();
+      if (state.tool === "archery") drawArcheryPadPreview();
+      startAnimLoop();
+    } else if (msg.t === "clear") clearScreenEffects();
   }
 
   function publishMessage(payload, overrideTarget) {
@@ -1583,6 +2366,25 @@
     if (stickmanDock) {
       stickmanDock.hidden = tool !== "stickman";
     }
+    if (archeryBar) {
+      archeryBar.hidden = tool !== "archery";
+    }
+    if (tool === "archery") {
+      state.archery.active = true;
+      state.archery.myX = getDefaultArcherX();
+      state.archery.aimAngle = state.archery.myX > 0.5 ? -(Math.PI - 0.45) : -0.45;
+      updateArcheryUI();
+      syncArcherState();
+      startAnimLoop();
+      setTimeout(drawArcheryPadPreview, 0);
+    } else {
+      state.archery.active = false;
+      if (padCtx && padCanvas) {
+        const rect = padCanvas.getBoundingClientRect();
+        padCtx.clearRect(0, 0, rect.width || 276, rect.height || 168);
+      }
+      syncArcherState();
+    }
     if (padHint) {
       padHint.textContent =
         tool === "smash"
@@ -1591,7 +2393,9 @@
           ? "Click or drag pad to throw paint"
           : tool === "scratch"
           ? "Drag across pad to scratch friend's screen"
-          : "Drag stickman above to desktop, or click pad";
+          : tool === "stickman"
+          ? "Drag stickman above to desktop, or click pad"
+          : "Drag/aim on pad & release to shoot arrow across screens";
     }
   }
 
@@ -1624,6 +2428,24 @@
     return { x: Number(nx.toFixed(4)), y: Number(ny.toFixed(4)) };
   }
 
+  function aimArcheryFromPad(pt) {
+    const rect = padCanvas.getBoundingClientRect();
+    const w = rect.width || 300;
+    const h = rect.height || 162;
+    const a = state.archery;
+    const isRightSide = a.myX <= 0.5;
+    const splitX = isRightSide ? w * 0.52 : w * 0.48;
+    const originX = (isRightSide ? a.myX * splitX : splitX + a.myX * (w - splitX)) / w;
+    const originY = (h - 26) / h;
+
+    const dx = pt.x - originX;
+    const dy = pt.y - originY;
+    a.aimAngle = Math.atan2(dy * h, dx * w);
+    const dist = Math.hypot(dx, dy);
+    a.aimPower = Math.max(0.35, Math.min(1.0, dist * 1.35));
+    drawArcheryPadPreview();
+  }
+
   if (padCanvas) {
     const onPadStart = (e) => {
       if (e.cancelable) e.preventDefault();
@@ -1644,16 +2466,25 @@
         });
       } else if (state.tool === "stickman") {
         sendAttack({ t: "stickman", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
+      } else if (state.tool === "archery") {
+        state.archery.drawing = true;
+        aimArcheryFromPad(pt);
       }
     };
 
     const onPadMove = (e) => {
+      if (state.tool === "archery" && !state.padDown && e.target === padCanvas) {
+        aimArcheryFromPad(getPadCoords(e));
+        return;
+      }
       if (!state.padDown) return;
       if (e.cancelable) e.preventDefault();
       const pt = getPadCoords(e);
       const now = performance.now();
 
-      if (state.tool === "scratch" && state.padLast) {
+      if (state.tool === "archery") {
+        aimArcheryFromPad(pt);
+      } else if (state.tool === "scratch" && state.padLast) {
         if (now - state.lastScratchSent < 35) return;
         const dist = Math.hypot(pt.x - state.padLast.x, pt.y - state.padLast.y);
         if (dist < 0.015) return;
@@ -1682,6 +2513,11 @@
     };
 
     const onPadEnd = () => {
+      if (state.tool === "archery" && state.archery.drawing) {
+        state.archery.drawing = false;
+        shootMyArrow();
+        drawArcheryPadPreview();
+      }
       state.padDown = false;
       state.padLast = null;
     };
@@ -1828,6 +2664,55 @@
     window.addEventListener("touchend", endDragStickman);
   }
 
+  if (moveLeftBtn && moveRightBtn) {
+    const startMove = (dir) => (e) => {
+      if (e.cancelable) e.preventDefault();
+      state.archery.moveDir = dir;
+    };
+    const stopMove = () => {
+      state.archery.moveDir = 0;
+      syncArcherState();
+    };
+    moveLeftBtn.addEventListener("mousedown", startMove(-1));
+    moveRightBtn.addEventListener("mousedown", startMove(1));
+    moveLeftBtn.addEventListener("touchstart", startMove(-1), { passive: false });
+    moveRightBtn.addEventListener("touchstart", startMove(1), { passive: false });
+    window.addEventListener("mouseup", stopMove);
+    window.addEventListener("touchend", stopMove);
+  }
+
+  if (archeryResetBtn) {
+    archeryResetBtn.addEventListener("click", () => {
+      state.archery.myHp = 100;
+      state.archery.friendHp = 100;
+      state.archery.dummyHp = 100;
+      state.archery.score = 0;
+      state.archery.arrows = [];
+      state.archery.stuckArrows = [];
+      state.archery.myX = getDefaultArcherX();
+      updateArcheryUI();
+      syncArcherState();
+      drawArcheryPadPreview();
+    });
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (!state.archery.active) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") state.archery.moveDir = -1;
+    else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") state.archery.moveDir = 1;
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A" || e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+      if (state.archery.moveDir !== 0) {
+        state.archery.moveDir = 0;
+        syncArcherState();
+      }
+    }
+  });
+
   if (randomHitBtn) {
     randomHitBtn.addEventListener("click", () => {
       const rx = Number((0.15 + Math.random() * 0.7).toFixed(4));
@@ -1850,6 +2735,12 @@
           drawPreviewOnPad({ t: "stickman", x: rx, y: ry, seed });
           publishMessage({ t: "stickman", x: rx, y: ry, seed }, state.targetCode);
         }
+      } else if (state.tool === "archery") {
+        const isRight = state.archery.myX <= 0.5;
+        state.archery.aimAngle = isRight ? -(0.3 + Math.random() * 0.45) : -(Math.PI - (0.3 + Math.random() * 0.45));
+        state.archery.aimPower = 0.65 + Math.random() * 0.35;
+        shootMyArrow();
+        drawArcheryPadPreview();
       } else {
         const rx2 = Number(Math.max(0.08, Math.min(0.92, rx + (Math.random() - 0.5) * 0.36)).toFixed(4));
         const ry2 = Number(Math.max(0.08, Math.min(0.92, ry + (Math.random() - 0.5) * 0.28)).toFixed(4));

@@ -2390,7 +2390,7 @@ body.prank-shake {
     position: fixed;
     top: 84px;
     left: max(16px, calc(50% - 590px + 68px));
-    width: min(368px, calc(100vw - 32px));
+    width: min(416px, calc(100vw - 32px));
     background: rgba(255, 255, 255, 0.92);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -2549,7 +2549,7 @@ body.prank-shake {
 }
 
 .prank-tools-row {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
 }
 
 .prank-seg-btn,
@@ -2557,9 +2557,9 @@ body.prank-shake {
     border: none;
     background: transparent;
     color: #64748b;
-    padding: 6px 4px;
+    padding: 6px 2px;
     border-radius: 8px;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     white-space: nowrap;
     cursor: pointer;
@@ -2599,6 +2599,67 @@ body.prank-shake {
 
 .prank-stickman-dock[hidden] {
     display: none;
+}
+
+.prank-archery-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 5px 8px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    font-size: 11px;
+    font-weight: 700;
+    color: #172033;
+}
+
+.prank-archery-bar[hidden] {
+    display: none;
+}
+
+.prank-archery-stats {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.prank-archery-hp {
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: #dbeafe;
+    color: #1e40af;
+    font-size: 10px;
+}
+
+.prank-archery-hp.enemy {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.prank-archery-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.prank-archery-btn {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #172033;
+    border-radius: 6px;
+    height: 24px;
+    min-width: 26px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.prank-archery-btn:hover {
+    background: #f1f5f9;
 }
 
 .prank-stickman-handle {
@@ -2781,6 +2842,20 @@ body.prank-shake {
             <button type="button" class="prank-tool-btn" data-prank-tool="paint">🎨 Paint</button>
             <button type="button" class="prank-tool-btn" data-prank-tool="scratch">🐾 Scratch</button>
             <button type="button" class="prank-tool-btn" data-prank-tool="stickman">🕺 Stickman</button>
+            <button type="button" class="prank-tool-btn" data-prank-tool="archery">🏹 Archery</button>
+        </div>
+
+        <div class="prank-archery-bar" id="prankArcheryBar" hidden>
+            <div class="prank-archery-stats">
+                <span class="prank-archery-hp" id="prankMyHpBadge">You 100</span>
+                <span id="prankArcheryScore">Hits 0</span>
+                <span class="prank-archery-hp enemy" id="prankEnemyHpBadge">Friend 100</span>
+            </div>
+            <div class="prank-archery-controls">
+                <button type="button" class="prank-archery-btn" id="prankMoveLeftBtn" title="Move left (A / ←)">◀</button>
+                <button type="button" class="prank-archery-btn" id="prankMoveRightBtn" title="Move right (D / →)">▶</button>
+                <button type="button" class="prank-archery-btn" id="prankArcheryResetBtn" title="Reset duel">↻</button>
+            </div>
         </div>
 
         <div class="prank-stickman-dock" id="prankStickmanDock" hidden>
