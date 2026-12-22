@@ -2691,44 +2691,117 @@ body.prank-shake {
     background: #2b3850;
 }
 
-.prank-mode-row,
-.prank-tools-row {
-    display: grid;
-    gap: 5px;
+.prank-mode-picker {
+    position: relative;
     margin-bottom: 8px;
 }
 
-.prank-mode-row {
-    grid-template-columns: 1fr 1fr;
-    background: #f1f5f9;
-    padding: 3px;
+.prank-picker-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 11px;
     border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #172033;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.prank-picker-btn:hover {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+}
+
+.prank-picker-btn.open {
+    border-color: #172033;
+    background: #f8fafc;
+}
+
+.prank-picker-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.prank-picker-cat {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #eef2ff;
+    color: #3730a3;
+}
+
+.prank-picker-caret {
+    font-size: 10px;
+    color: #64748b;
+    transition: transform 0.15s ease;
+}
+
+.prank-picker-btn.open .prank-picker-caret {
+    transform: rotate(180deg);
+}
+
+.prank-mode-menu {
+    margin-top: 6px;
+    padding: 8px;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    max-height: 210px;
+    overflow-y: auto;
+}
+
+.prank-mode-menu[hidden] {
+    display: none;
+}
+
+.prank-menu-group + .prank-menu-group {
+    margin-top: 8px;
+}
+
+.prank-menu-label {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #64748b;
+    margin-bottom: 5px;
 }
 
 .prank-tools-row {
-    grid-template-columns: repeat(5, 1fr);
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
 }
 
-.prank-seg-btn,
 .prank-tool-btn {
-    border: none;
-    background: transparent;
-    color: #64748b;
-    padding: 6px 2px;
-    border-radius: 8px;
-    font-size: 10.5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #334155;
+    padding: 7px 9px;
+    border-radius: 9px;
+    font-size: 11px;
     font-weight: 700;
     white-space: nowrap;
     cursor: pointer;
     transition: all 0.15s ease;
 }
 
-.prank-tool-btn {
-    border: 1px solid #e2e8f0;
-    background: #ffffff;
+.prank-tool-btn:hover {
+    border-color: #cbd5e1;
+    background: #f1f5f9;
 }
 
-.prank-seg-btn.active,
 .prank-tool-btn.active {
     background: #172033;
     color: #ffffff;
@@ -3128,12 +3201,44 @@ body.prank-shake {
     </div>
 
     <div id="prankControllerSection">
-        <div class="prank-tools-row">
-            <button type="button" class="prank-tool-btn active" data-prank-tool="smash">🔨 Smash</button>
-            <button type="button" class="prank-tool-btn" data-prank-tool="paint">🎨 Paint</button>
-            <button type="button" class="prank-tool-btn" data-prank-tool="scratch">🐾 Scratch</button>
-            <button type="button" class="prank-tool-btn" data-prank-tool="stickman">🕺 Stickman</button>
-            <button type="button" class="prank-tool-btn" data-prank-tool="archery">🏹 Archery</button>
+        <div class="prank-mode-picker">
+            <button type="button" class="prank-picker-btn" id="prankModePickerBtn" aria-expanded="false">
+                <span id="prankActiveToolLabel">🔨 Smash</span>
+                <span class="prank-picker-right">
+                    <span class="prank-picker-cat" id="prankActiveToolCat">Prank</span>
+                    <span class="prank-picker-caret">▾</span>
+                </span>
+            </button>
+
+            <div class="prank-mode-menu" id="prankModeMenu" hidden>
+                <div class="prank-menu-group">
+                    <div class="prank-menu-label">Screen Pranks</div>
+                    <div class="prank-tools-row">
+                        <button type="button" class="prank-tool-btn active" data-prank-tool="smash" data-prank-cat="Prank">🔨 Smash</button>
+                        <button type="button" class="prank-tool-btn" data-prank-tool="paint" data-prank-cat="Prank">🎨 Paint</button>
+                        <button type="button" class="prank-tool-btn" data-prank-tool="scratch" data-prank-cat="Prank">🐾 Scratch</button>
+                        <button type="button" class="prank-tool-btn" data-prank-tool="stickman" data-prank-cat="Prank">🕺 Stickman</button>
+                    </div>
+                </div>
+                <div class="prank-menu-group">
+                    <div class="prank-menu-label">Mini Games</div>
+                    <div class="prank-tools-row">
+                        <button type="button" class="prank-tool-btn" data-prank-tool="archery" data-prank-cat="Game">🏹 Archery</button>
+                        <button type="button" class="prank-tool-btn" data-prank-tool="catcher" data-prank-cat="Game">⚾ Catcher</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="prank-archery-bar" id="prankCatcherBar" hidden>
+            <div class="prank-archery-stats">
+                <span class="prank-archery-hp" id="prankCatchCountBadge">Catch 0</span>
+                <span id="prankCatchStreakBadge">Rally 0</span>
+                <span class="prank-archery-hp enemy" id="prankCatchDropBadge">Miss 0</span>
+            </div>
+            <div class="prank-archery-controls">
+                <button type="button" class="prank-archery-btn" id="prankNewBallBtn" title="Spawn ball">⚾ New</button>
+            </div>
         </div>
 
         <div class="prank-archery-bar" id="prankArcheryBar" hidden>
@@ -9321,8 +9426,8 @@ convertUnit();
 
 </script>
 
-<script src="./webgl-fluid.js?v=20261222"></script>
-<script src="./screen-prank.js?v=20261222"></script>
+<script src="./webgl-fluid.js?v=20261222c"></script>
+<script src="./screen-prank.js?v=20261222c"></script>
 
 <script>
 (function () {

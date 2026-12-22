@@ -34,6 +34,10 @@
   const lobbyPanel = document.getElementById("prankLobbyPanel");
   const lobbyList = document.getElementById("prankLobbyList");
   const lobbyRefreshBtn = document.getElementById("prankLobbyRefreshBtn");
+  const modePickerBtn = document.getElementById("prankModePickerBtn");
+  const modeMenu = document.getElementById("prankModeMenu");
+  const activeToolLabel = document.getElementById("prankActiveToolLabel");
+  const activeToolCat = document.getElementById("prankActiveToolCat");
   const toolButtons = Array.from(document.querySelectorAll("[data-prank-tool]"));
   const colorRow = document.getElementById("prankColorRow");
   const colorDots = Array.from(document.querySelectorAll("[data-paint-color]"));
@@ -53,6 +57,11 @@
   const moveLeftBtn = document.getElementById("prankMoveLeftBtn");
   const moveRightBtn = document.getElementById("prankMoveRightBtn");
   const archeryResetBtn = document.getElementById("prankArcheryResetBtn");
+  const catcherBar = document.getElementById("prankCatcherBar");
+  const catchCountBadge = document.getElementById("prankCatchCountBadge");
+  const catchStreakBadge = document.getElementById("prankCatchStreakBadge");
+  const catchDropBadge = document.getElementById("prankCatchDropBadge");
+  const newBallBtn = document.getElementById("prankNewBallBtn");
   const resultOverlay = document.getElementById("prankResultOverlay");
   const resultWordEl = document.getElementById("prankResultWord");
   const resultSubEl = document.getElementById("prankResultSub");
@@ -120,6 +129,19 @@
       stuckArrows: [],
       popups: [],
       banner: null
+    },
+    catcher: {
+      active: false,
+      catches: 0,
+      rally: 0,
+      misses: 0,
+      ball: null,
+      held: false,
+      dragSource: null, // "pad" | "screen"
+      dragSamples: [],
+      cursorX: -100,
+      cursorY: -100,
+      cursorActive: false
     }
   };
 
@@ -379,6 +401,51 @@
           osc.start(now + idx * 0.13);
           osc.stop(now + idx * 0.13 + 0.25);
         });
+      } else if (type === "bounce") {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(95, now + 0.06);
+        g.gain.setValueAtTime(0.1, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.08);
+      } else if (type === "throw") {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
+        g.gain.setValueAtTime(0.12, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.11);
+      } else if (type === "catch") {
+        [440, 660].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.04);
+          g.gain.setValueAtTime(0.13, now + idx * 0.04);
+          g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.04 + 0.12);
+          osc.connect(g).connect(ctx.destination);
+          osc.start(now + idx * 0.04);
+          osc.stop(now + idx * 0.04 + 0.13);
+        });
+      } else if (type === "miss") {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(180, now);
+        osc.frequency.exponentialRampToValueAtTime(85, now + 0.18);
+        g.gain.setValueAtTime(0.09, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.21);
       }
     } catch (_) {
       // Ignore audio restrictions
@@ -1917,6 +1984,390 @@
     padCtx.restore();
   }
 
+  // =========================================================
+  // CROSS-SCREEN BALL CATCHER MINI-GAME
+  // =========================================================
+  const CATCHER_GRAVITY = 0.00052;
+  const CATCHER_COLORS = ["#f97316", "#3b82f6", "#10b981", "#ec4899", "#8b5cf6"];
+
+  function updateCatcherUI() {
+    if (catchCountBadge) catchCountBadge.textContent = `Catch ${state.catcher.catches}`;
+    if (catchStreakBadge) catchStreakBadge.textContent = `Rally ${state.catcher.rally}`;
+    if (catchDropBadge) catchDropBadge.textContent = `Miss ${state.catcher.misses}`;
+  }
+
+  function spawnReadyBall(xNorm, yNorm, color) {
+    const c = state.catcher;
+    c.active = true;
+    c.held = false;
+    c.ball = {
+      xNorm: xNorm !== undefined ? xNorm : 0.25,
+      yNorm: yNorm !== undefined ? yNorm : 0.55,
+      vxNorm: 0,
+      vyNorm: -0.006,
+      rot: 0,
+      vrot: 0.05,
+      squashX: 1,
+      squashY: 1,
+      color: color || CATCHER_COLORS[Math.floor(Math.random() * CATCHER_COLORS.length)],
+      owner: "me",
+      bounces: 0,
+      resting: true,
+      trail: []
+    };
+    startAnimLoop();
+    if (state.tool === "catcher") drawCatcherPadPreview();
+  }
+
+  function spawnIncomingBall(msg) {
+    const c = state.catcher;
+    c.active = true;
+    c.held = false;
+    const enterX = msg.side === "right" ? 0.99 : 0.01;
+    c.ball = {
+      xNorm: enterX,
+      yNorm: Math.max(0.05, Math.min(0.92, msg.yNorm)),
+      vxNorm: msg.vxNorm,
+      vyNorm: msg.vyNorm,
+      rot: 0,
+      vrot: msg.vrot || (msg.vxNorm * 14),
+      squashX: 1,
+      squashY: 1,
+      color: msg.color || "#f97316",
+      owner: "friend",
+      bounces: 0,
+      resting: false,
+      trail: []
+    };
+    c.rally = msg.rally || c.rally;
+    updateCatcherUI();
+    addArcheryPopup(
+      enterX * window.innerWidth + (enterX < 0.5 ? 74 : -74),
+      Math.max(55, msg.yNorm * window.innerHeight),
+      "⚾ Catch it!",
+      c.ball.color
+    );
+    playSound("throw");
+    startAnimLoop();
+    if (state.tool === "catcher") drawCatcherPadPreview();
+  }
+
+  function releaseBallThrow(samples) {
+    const c = state.catcher;
+    const b = c.ball;
+    if (!b) return;
+    c.held = false;
+    c.dragSource = null;
+    b.resting = false;
+    b.owner = "me";
+    b.bounces = 0;
+
+    let vxNorm = 0.015;
+    let vyNorm = -0.012;
+    if (samples && samples.length >= 2) {
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const dt = Math.max(12, last.t - first.t);
+      const scale = 16 / dt; // normalize to ~60fps frame step
+      vxNorm = (last.xNorm - first.xNorm) * scale;
+      vyNorm = (last.yNorm - first.yNorm) * scale;
+      // Clamp comfortable throw speeds
+      const spd = Math.hypot(vxNorm, vyNorm);
+      if (spd < 0.004) {
+        vxNorm = 0.014;
+        vyNorm = -0.012;
+      } else if (spd > 0.045) {
+        const k = 0.045 / spd;
+        vxNorm *= k;
+        vyNorm *= k;
+      }
+    }
+
+    b.vxNorm = vxNorm;
+    b.vyNorm = vyNorm;
+    b.vrot = vxNorm * 16;
+    playSound("throw");
+    startAnimLoop();
+  }
+
+  function updateCatcher(w, h) {
+    const c = state.catcher;
+    const b = c.ball;
+    if (!b) return;
+
+    b.squashX += (1 - b.squashX) * 0.22;
+    b.squashY += (1 - b.squashY) * 0.22;
+
+    if (c.held) return;
+
+    if (b.resting) {
+      b.rot += 0.025;
+      return;
+    }
+
+    const r = 20;
+    const minY = (r + 4) / h;
+    const maxY = (h - r - 6) / h;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+
+    b.trail.push({ xNorm: b.xNorm, yNorm: b.yNorm });
+    if (b.trail.length > 10) b.trail.shift();
+
+    b.xNorm += b.vxNorm;
+    b.yNorm += b.vyNorm;
+    b.vyNorm += CATCHER_GRAVITY;
+    b.vxNorm *= 0.996;
+    b.rot += b.vrot;
+
+    // Floor & ceiling physics bounce
+    if (b.yNorm >= maxY) {
+      b.yNorm = maxY;
+      b.vyNorm = -Math.abs(b.vyNorm) * 0.78;
+      b.vxNorm *= 0.94;
+      b.vrot = b.vxNorm * 14;
+      b.squashX = 1.24;
+      b.squashY = 0.76;
+      b.bounces += 1;
+      if (Math.abs(b.vyNorm) > 0.0025) playSound("bounce");
+    } else if (b.yNorm <= minY) {
+      b.yNorm = minY;
+      b.vyNorm = Math.abs(b.vyNorm) * 0.78;
+      b.squashX = 1.2;
+      b.squashY = 0.8;
+      playSound("bounce");
+    }
+
+    const bx = b.xNorm * w;
+    const by = b.yNorm * h;
+
+    // Catch check: if incoming friend ball touches your cursor Catcher Ring!
+    if (b.owner === "friend" && c.cursorActive) {
+      const dist = Math.hypot(bx - c.cursorX, by - c.cursorY);
+      if (dist <= 52) {
+        c.catches += 1;
+        c.rally += 1;
+        b.owner = "me";
+        b.resting = true;
+        b.vxNorm = 0;
+        b.vyNorm = 0;
+        b.trail = [];
+        b.squashX = 1.28;
+        b.squashY = 0.74;
+        playSound("catch");
+        addArcheryPopup(bx, Math.max(40, by - 34), `🧤 Caught! Rally x${c.rally}`, "#16a34a");
+        updateCatcherUI();
+        if (isPaired) {
+          publishMessage({ t: "catcher_caught", rally: c.rally }, state.targetCode);
+        }
+        if (state.tool === "catcher") drawCatcherPadPreview();
+        return;
+      }
+    }
+
+    // Cross-screen handoff when MY thrown ball exits left or right edge
+    if (b.owner === "me" && (b.xNorm >= 1.0 || b.xNorm <= 0.0)) {
+      if (isPaired) {
+        const enterSide = b.xNorm >= 1.0 ? "left" : "right";
+        publishMessage({
+          t: "catcher_ball",
+          side: enterSide,
+          yNorm: Number(b.yNorm.toFixed(4)),
+          vxNorm: Number(b.vxNorm.toFixed(5)),
+          vyNorm: Number(b.vyNorm.toFixed(5)),
+          vrot: Number(b.vrot.toFixed(4)),
+          color: b.color,
+          rally: c.rally
+        }, state.targetCode);
+        addArcheryPopup(enterSide === "left" ? w - 62 : 62, Math.max(45, by), "→ Thrown!", b.color);
+        c.ball = null;
+        if (state.tool === "catcher") drawCatcherPadPreview();
+        return;
+      } else {
+        // Solo mode: bounce back off the far wall as an incoming catchable ball!
+        b.xNorm = b.xNorm >= 1.0 ? 0.985 : 0.015;
+        b.vxNorm = -b.vxNorm * 0.9;
+        b.vrot = b.vxNorm * 14;
+        b.owner = "friend";
+        b.squashX = 0.76;
+        b.squashY = 1.24;
+        playSound("bounce");
+      }
+    }
+
+    // Miss check for incoming friend ball (escaped off opposite edge or settled dead)
+    if (b.owner === "friend" && (b.xNorm > 1.04 || b.xNorm < -0.04 || (b.bounces >= 5 && Math.abs(b.vyNorm) < 0.0022))) {
+      c.misses += 1;
+      c.rally = 0;
+      playSound("miss");
+      addArcheryPopup(Math.max(70, Math.min(w - 70, bx)), Math.min(h - 60, by), "💨 Missed!", "#ef4444");
+      updateCatcherUI();
+      if (isPaired) {
+        publishMessage({ t: "catcher_miss" }, state.targetCode);
+      }
+      spawnReadyBall(0.25, 0.55, b.color);
+      return;
+    }
+
+    // Settle my own gentle toss if it didn't leave the screen
+    if (b.owner === "me" && b.bounces >= 5 && Math.abs(b.vyNorm) < 0.0022 && Math.abs(b.vxNorm) < 0.002) {
+      b.resting = true;
+      b.vxNorm = 0;
+      b.vyNorm = 0;
+    }
+  }
+
+  function drawCatcher(ctx, w, h) {
+    const c = state.catcher;
+    const b = c.ball;
+    if (!b) return;
+
+    // Draw Catcher Glove Ring at cursor whenever an incoming friend ball is flying!
+    if (b.owner === "friend" && c.cursorActive) {
+      ctx.save();
+      ctx.translate(c.cursorX, c.cursorY);
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = "700 10px Inter, sans-serif";
+      ctx.fillStyle = "#065f46";
+      ctx.textAlign = "center";
+      ctx.fillText("CATCH", 0, -40);
+      ctx.restore();
+    }
+
+    const bx = b.xNorm * w;
+    const by = b.yNorm * h;
+    const r = 20;
+
+    // Trail
+    if (b.trail && b.trail.length > 1) {
+      ctx.save();
+      for (let i = 1; i < b.trail.length; i++) {
+        const p0 = b.trail[i - 1];
+        const p1 = b.trail[i];
+        ctx.globalAlpha = (i / b.trail.length) * (c.rally >= 3 ? 0.55 : 0.3);
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = r * 1.1 * (i / b.trail.length);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(p0.xNorm * w, p0.yNorm * h);
+        ctx.lineTo(p1.xNorm * w, p1.yNorm * h);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Floor shadow
+    const hDiff = Math.max(0, h - 18 - by);
+    ctx.save();
+    ctx.fillStyle = `rgba(15, 23, 42, ${Math.max(0.05, 0.22 - hDiff * 0.0005)})`;
+    ctx.beginPath();
+    ctx.ellipse(bx, h - 8, Math.max(7, r * 1.05 - hDiff * 0.025), 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 3D Glossy Spinning Ball
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(b.squashX, b.squashY);
+
+    ctx.shadowColor = "rgba(15, 23, 42, 0.22)";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Rotating seam bands
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.rotate(b.rot);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(-r * 0.55, 0, r * 0.85, -0.9, 0.9);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r * 0.55, 0, r * 0.85, Math.PI - 0.9, Math.PI + 0.9);
+    ctx.stroke();
+    ctx.restore();
+
+    // Depth shading + specular gloss
+    const shade = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r);
+    shade.addColorStop(0, "rgba(255, 255, 255, 0.5)");
+    shade.addColorStop(0.55, "rgba(255, 255, 255, 0)");
+    shade.addColorStop(1, "rgba(15, 23, 42, 0.28)");
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 0.75, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawCatcherPadPreview() {
+    if (!padCtx || !padCanvas || state.tool !== "catcher") return;
+    resizePad();
+    const rect = padCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const w = rect.width;
+    const h = rect.height;
+    const c = state.catcher;
+
+    padCtx.clearRect(0, 0, w, h);
+
+    // Subtle edge indicator showing throw zone -> friend screen
+    padCtx.save();
+    padCtx.strokeStyle = "rgba(100, 116, 139, 0.25)";
+    padCtx.setLineDash([4, 4]);
+    padCtx.beginPath();
+    padCtx.moveTo(w - 14, 6);
+    padCtx.lineTo(w - 14, h - 6);
+    padCtx.stroke();
+    padCtx.setLineDash([]);
+
+    padCtx.font = "700 9px Inter, sans-serif";
+    padCtx.fillStyle = "#64748b";
+    padCtx.textAlign = "right";
+    padCtx.fillText("Friend Screen →", w - 18, 13);
+
+    if (c.ball) {
+      const bx = Math.max(10, Math.min(w - 10, c.ball.xNorm * w));
+      const by = Math.max(10, Math.min(h - 10, c.ball.yNorm * h));
+      padCtx.fillStyle = c.ball.color;
+      padCtx.beginPath();
+      padCtx.arc(bx, by, 9, 0, Math.PI * 2);
+      padCtx.fill();
+      padCtx.fillStyle = "rgba(255, 255, 255, 0.5)";
+      padCtx.beginPath();
+      padCtx.arc(bx - 3, by - 3, 2.8, 0, Math.PI * 2);
+      padCtx.fill();
+    } else {
+      padCtx.textAlign = "center";
+      padCtx.fillStyle = "#64748b";
+      padCtx.font = "700 11px Inter, sans-serif";
+      padCtx.fillText("Ball is on Friend's screen! Wait for return or click ⚾ New", w * 0.5, h * 0.5);
+    }
+    padCtx.restore();
+  }
+
   function clearScreenEffects() {
     resizeOverlay();
     decalCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -1930,7 +2381,11 @@
     state.archery.banner = null;
     state.archery.myHp = 100;
     state.archery.dummyHp = 100;
+    state.catcher.ball = null;
+    state.catcher.held = false;
+    state.catcher.rally = 0;
     updateArcheryUI();
+    updateCatcherUI();
     overlayCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     if (padCtx && padCanvas) {
       const rect = padCanvas.getBoundingClientRect();
@@ -2108,6 +2563,13 @@
         drawArcheryPadPreview();
       }
 
+      // Cross-screen Ball Catcher
+      updateCatcher(w, h);
+      drawCatcher(overlayCtx, w, h);
+      if (state.tool === "catcher" && !panel.hidden && state.catcher.ball) {
+        drawCatcherPadPreview();
+      }
+
       const archeryBusy =
         state.archery.active ||
         state.archery.arrows.length > 0 ||
@@ -2115,7 +2577,9 @@
         state.archery.popups.length > 0 ||
         !!state.archery.banner;
 
-      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy) {
+      const catcherBusy = state.catcher.active || !!state.catcher.ball;
+
+      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy) {
         requestAnimationFrame(tick);
       } else {
         state.animating = false;
@@ -2466,6 +2930,19 @@
     else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
     else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
     else if (msg.t === "arrow") spawnIncomingArrow(msg);
+    else if (msg.t === "catcher_ball") spawnIncomingBall(msg);
+    else if (msg.t === "catcher_caught") {
+      state.catcher.rally = msg.rally || (state.catcher.rally + 1);
+      playSound("catch");
+      addArcheryPopup(window.innerWidth * 0.5, 80, `🧤 Friend Caught! Rally x${state.catcher.rally}`, "#16a34a");
+      updateCatcherUI();
+      startAnimLoop();
+    } else if (msg.t === "catcher_miss") {
+      state.catcher.rally = 0;
+      addArcheryPopup(window.innerWidth * 0.5, 80, "🔥 Friend Missed!", "#f97316");
+      updateCatcherUI();
+      startAnimLoop();
+    }
     else if (msg.t === "archer_state") {
       state.archery.friendX = typeof msg.xNorm === "number" ? msg.xNorm : state.archery.friendX;
       state.archery.friendHp = typeof msg.hp === "number" ? msg.hp : state.archery.friendHp;
@@ -2677,9 +3154,18 @@
 
   function setTool(tool) {
     state.tool = tool;
+    let matchedBtn = null;
     toolButtons.forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-prank-tool") === tool);
+      const isMatch = btn.getAttribute("data-prank-tool") === tool;
+      btn.classList.toggle("active", isMatch);
+      if (isMatch) matchedBtn = btn;
     });
+    if (matchedBtn && activeToolLabel) {
+      activeToolLabel.textContent = matchedBtn.textContent.trim();
+    }
+    if (matchedBtn && activeToolCat) {
+      activeToolCat.textContent = matchedBtn.getAttribute("data-prank-cat") || "Mode";
+    }
     if (colorRow) {
       colorRow.hidden = tool !== "paint";
     }
@@ -2688,6 +3174,9 @@
     }
     if (archeryBar) {
       archeryBar.hidden = tool !== "archery";
+    }
+    if (catcherBar) {
+      catcherBar.hidden = tool !== "catcher";
     }
     if (tool === "archery") {
       state.archery.active = true;
@@ -2699,11 +3188,23 @@
       setTimeout(drawArcheryPadPreview, 0);
     } else {
       state.archery.active = false;
-      if (padCtx && padCanvas) {
+      if (tool !== "catcher" && padCtx && padCanvas) {
         const rect = padCanvas.getBoundingClientRect();
         padCtx.clearRect(0, 0, rect.width || 276, rect.height || 168);
       }
       syncArcherState();
+    }
+    if (tool === "catcher") {
+      state.catcher.active = true;
+      if (!state.catcher.ball) {
+        spawnReadyBall(0.28, 0.55);
+      } else {
+        startAnimLoop();
+        setTimeout(drawCatcherPadPreview, 0);
+      }
+      updateCatcherUI();
+    } else {
+      state.catcher.active = false;
     }
     if (padHint) {
       padHint.textContent =
@@ -2715,6 +3216,8 @@
           ? "Drag across pad to scratch friend's screen"
           : tool === "stickman"
           ? "Drag stickman above to desktop, or click pad"
+          : tool === "catcher"
+          ? "Drag & fling ball toward edge! Move cursor to catch"
           : "Drag/aim on pad & release to shoot arrow across screens";
     }
   }
@@ -2789,6 +3292,20 @@
       } else if (state.tool === "archery") {
         state.archery.drawing = true;
         aimArcheryFromPad(pt);
+      } else if (state.tool === "catcher") {
+        const c = state.catcher;
+        if (!c.ball) spawnReadyBall(pt.x, pt.y);
+        c.held = true;
+        c.dragSource = "pad";
+        c.ball.owner = "me";
+        c.ball.resting = false;
+        c.ball.xNorm = pt.x;
+        c.ball.yNorm = pt.y;
+        c.ball.vxNorm = 0;
+        c.ball.vyNorm = 0;
+        c.ball.trail = [];
+        c.dragSamples = [{ xNorm: pt.x, yNorm: pt.y, t: performance.now() }];
+        drawCatcherPadPreview();
       }
     };
 
@@ -2804,6 +3321,13 @@
 
       if (state.tool === "archery") {
         aimArcheryFromPad(pt);
+      } else if (state.tool === "catcher" && state.catcher.held && state.catcher.dragSource === "pad" && state.catcher.ball) {
+        const c = state.catcher;
+        c.ball.xNorm = pt.x;
+        c.ball.yNorm = pt.y;
+        c.dragSamples.push({ xNorm: pt.x, yNorm: pt.y, t: now });
+        if (c.dragSamples.length > 6) c.dragSamples.shift();
+        drawCatcherPadPreview();
       } else if (state.tool === "scratch" && state.padLast) {
         if (now - state.lastScratchSent < 35) return;
         const dist = Math.hypot(pt.x - state.padLast.x, pt.y - state.padLast.y);
@@ -2837,6 +3361,9 @@
         state.archery.drawing = false;
         shootMyArrow();
         drawArcheryPadPreview();
+      }
+      if (state.catcher.held && state.catcher.dragSource === "pad") {
+        releaseBallThrow(state.catcher.dragSamples);
       }
       state.padDown = false;
       state.padLast = null;
@@ -3014,8 +3541,24 @@
     }
   });
 
+  if (modePickerBtn && modeMenu) {
+    modePickerBtn.addEventListener("click", () => {
+      const opening = modeMenu.hidden;
+      modeMenu.hidden = !opening;
+      modePickerBtn.classList.toggle("open", opening);
+      modePickerBtn.setAttribute("aria-expanded", String(opening));
+    });
+  }
+
   toolButtons.forEach((btn) => {
-    btn.addEventListener("click", () => setTool(btn.getAttribute("data-prank-tool")));
+    btn.addEventListener("click", () => {
+      setTool(btn.getAttribute("data-prank-tool"));
+      if (modeMenu) modeMenu.hidden = true;
+      if (modePickerBtn) {
+        modePickerBtn.classList.remove("open");
+        modePickerBtn.setAttribute("aria-expanded", "false");
+      }
+    });
   });
 
   colorDots.forEach((dot) => {
@@ -3121,6 +3664,54 @@
     });
   }
 
+  if (newBallBtn) {
+    newBallBtn.addEventListener("click", () => {
+      spawnReadyBall(0.25, 0.55);
+      drawCatcherPadPreview();
+    });
+  }
+
+  // Track cursor for Catcher Glove & allow direct screen ball grab/fling
+  const updateCatcherCursor = (clientX, clientY) => {
+    state.catcher.cursorX = clientX;
+    state.catcher.cursorY = clientY;
+    state.catcher.cursorActive = true;
+    if (state.catcher.held && state.catcher.dragSource === "screen" && state.catcher.ball) {
+      const nx = Math.max(0.02, Math.min(0.98, clientX / window.innerWidth));
+      const ny = Math.max(0.02, Math.min(0.98, clientY / window.innerHeight));
+      state.catcher.ball.xNorm = nx;
+      state.catcher.ball.yNorm = ny;
+      state.catcher.dragSamples.push({ xNorm: nx, yNorm: ny, t: performance.now() });
+      if (state.catcher.dragSamples.length > 6) state.catcher.dragSamples.shift();
+    }
+  };
+
+  window.addEventListener("pointermove", (e) => {
+    updateCatcherCursor(e.clientX, e.clientY);
+  });
+
+  window.addEventListener("pointerdown", (e) => {
+    const c = state.catcher;
+    if (!c.ball || c.held) return;
+    if (e.target && e.target.closest("#prankPanel")) return;
+    const bx = c.ball.xNorm * window.innerWidth;
+    const by = c.ball.yNorm * window.innerHeight;
+    if (Math.hypot(e.clientX - bx, e.clientY - by) <= 58) {
+      c.held = true;
+      c.dragSource = "screen";
+      c.ball.owner = "me";
+      c.ball.resting = false;
+      c.ball.trail = [];
+      c.dragSamples = [{ xNorm: c.ball.xNorm, yNorm: c.ball.yNorm, t: performance.now() }];
+    }
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (state.catcher.held && state.catcher.dragSource === "screen") {
+      releaseBallThrow(state.catcher.dragSamples);
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
     if (!state.archery.active) return;
     const tag = e.target && e.target.tagName;
@@ -3166,6 +3757,14 @@
         state.archery.aimPower = 0.65 + Math.random() * 0.35;
         shootMyArrow();
         drawArcheryPadPreview();
+      } else if (state.tool === "catcher") {
+        if (!state.catcher.ball) spawnReadyBall(0.25, 0.55);
+        state.catcher.ball.xNorm = 0.28;
+        state.catcher.ball.yNorm = 0.58;
+        releaseBallThrow([
+          { xNorm: 0.2, yNorm: 0.65, t: 0 },
+          { xNorm: 0.2 + 0.022, yNorm: 0.65 - (0.012 + Math.random() * 0.014), t: 16 }
+        ]);
       } else {
         const rx2 = Number(Math.max(0.08, Math.min(0.92, rx + (Math.random() - 0.5) * 0.36)).toFixed(4));
         const ry2 = Number(Math.max(0.08, Math.min(0.92, ry + (Math.random() - 0.5) * 0.28)).toFixed(4));
