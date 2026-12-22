@@ -2406,12 +2406,31 @@ body.prank-shake {
     display: none;
 }
 
+#prankPanel.is-dragging {
+    box-shadow: 0 24px 55px rgba(23, 32, 51, 0.22);
+    cursor: grabbing;
+}
+
 .prank-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     margin-bottom: 10px;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+}
+
+.prank-head:active {
+    cursor: grabbing;
+}
+
+.prank-grip {
+    color: #94a3b8;
+    font-size: 12px;
+    letter-spacing: -1px;
+    line-height: 1;
 }
 
 .prank-head-left {
@@ -3071,6 +3090,7 @@ body.prank-shake {
 <div id="prankPanel" hidden role="dialog" aria-label="Screen Control">
     <div class="prank-head">
         <div class="prank-head-left">
+            <span class="prank-grip" title="Drag to move">⋮⋮</span>
             <span>My ID</span>
             <span class="prank-my-id" id="prankMyIdBadge">0000</span>
             <span class="prank-status-pill" id="prankStatusText">Ready</span>
@@ -9301,8 +9321,8 @@ convertUnit();
 
 </script>
 
-<script src="./webgl-fluid.js"></script>
-<script src="./screen-prank.js"></script>
+<script src="./webgl-fluid.js?v=20261222"></script>
+<script src="./screen-prank.js?v=20261222"></script>
 
 <script>
 (function () {

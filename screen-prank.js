@@ -2850,10 +2850,94 @@
     window.addEventListener("touchend", onPadEnd);
   }
 
+  // Make #prankPanel draggable anywhere inside the viewport
+  let panelDrag = null;
+  let panelMoved = false;
+
+  function clampPanelPosition() {
+    if (!panelMoved || panel.hidden) return;
+    const rect = panel.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const curLeft = parseFloat(panel.style.left);
+    const curTop = parseFloat(panel.style.top);
+    if (!Number.isNaN(curLeft)) {
+      panel.style.left = Math.max(8, Math.min(maxLeft, curLeft)) + "px";
+    }
+    if (!Number.isNaN(curTop)) {
+      panel.style.top = Math.max(8, Math.min(maxTop, curTop)) + "px";
+    }
+  }
+
+  const startPanelDrag = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target && e.target.closest("button, input, canvas, .prank-stickman-handle, .prank-lobby-list, a")) {
+      return;
+    }
+    if (e.cancelable) e.preventDefault();
+    const rect = panel.getBoundingClientRect();
+    const pt = e.touches ? e.touches[0] : e;
+    panel.style.left = rect.left + "px";
+    panel.style.top = rect.top + "px";
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    panelMoved = true;
+    panelDrag = {
+      pointerId: e.pointerId,
+      offsetX: pt.clientX - rect.left,
+      offsetY: pt.clientY - rect.top
+    };
+    panel.classList.add("is-dragging");
+    if (e.pointerId !== undefined && panel.setPointerCapture) {
+      try { panel.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+  };
+
+  const movePanelDrag = (e) => {
+    if (!panelDrag) return;
+    if (panelDrag.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== panelDrag.pointerId) return;
+    if (e.cancelable) e.preventDefault();
+    const pt = e.touches ? e.touches[0] : e;
+    const rect = panel.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const nextLeft = Math.max(8, Math.min(maxLeft, pt.clientX - panelDrag.offsetX));
+    const nextTop = Math.max(8, Math.min(maxTop, pt.clientY - panelDrag.offsetY));
+    panel.style.left = nextLeft + "px";
+    panel.style.top = nextTop + "px";
+  };
+
+  const endPanelDrag = (e) => {
+    if (!panelDrag) return;
+    if (panelDrag.pointerId !== undefined && panel.releasePointerCapture) {
+      try { panel.releasePointerCapture(panelDrag.pointerId); } catch (_) {}
+    }
+    panelDrag = null;
+    panel.classList.remove("is-dragging");
+  };
+
+  if (window.PointerEvent) {
+    panel.addEventListener("pointerdown", startPanelDrag);
+    panel.addEventListener("pointermove", movePanelDrag);
+    panel.addEventListener("pointerup", endPanelDrag);
+    panel.addEventListener("pointercancel", endPanelDrag);
+    window.addEventListener("pointermove", movePanelDrag);
+    window.addEventListener("pointerup", endPanelDrag);
+  } else {
+    panel.addEventListener("mousedown", startPanelDrag);
+    window.addEventListener("mousemove", movePanelDrag);
+    window.addEventListener("mouseup", endPanelDrag);
+    panel.addEventListener("touchstart", startPanelDrag, { passive: false });
+    window.addEventListener("touchmove", movePanelDrag, { passive: false });
+    window.addEventListener("touchend", endPanelDrag);
+  }
+  window.addEventListener("resize", clampPanelPosition);
+
   triggerBtn.addEventListener("click", () => {
     const opening = panel.hidden;
     panel.hidden = !opening;
     if (opening) {
+      clampPanelPosition();
       setTimeout(resizePad, 0);
       if (state.connected) publishLobby({ t: "lobby_query" });
       renderLobbyList();
