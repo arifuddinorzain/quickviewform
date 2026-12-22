@@ -3299,6 +3299,12 @@
       state.archery.friendX = typeof msg.xNorm === "number" ? msg.xNorm : state.archery.friendX;
       state.archery.friendHp = typeof msg.hp === "number" ? msg.hp : state.archery.friendHp;
       state.archery.friendActive = !!msg.active;
+      if (msg.active) {
+        state.catcher.active = false;
+        state.catcher.ball = null;
+        state.catcher.held = false;
+        state.catcher.net.nodes = null;
+      }
       if (msg.active && !state.archery.active) {
         state.archery.active = true;
         state.archery.myX = getDefaultArcherX();
@@ -3560,7 +3566,10 @@
       }
       updateCatcherUI();
     } else {
-      state.catcher.active = !!state.catcher.ball;
+      state.catcher.active = false;
+      state.catcher.ball = null;
+      state.catcher.held = false;
+      state.catcher.net.nodes = null;
     }
     if (padHint) {
       padHint.textContent =
