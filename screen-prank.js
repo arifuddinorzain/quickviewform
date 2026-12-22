@@ -132,6 +132,7 @@
     },
     catcher: {
       active: false,
+      role: "thrower", // "thrower" (creator) | "catcher" (other screen)
       catches: 0,
       rally: 0,
       misses: 0,
@@ -1998,9 +1999,20 @@
   const CATCHER_COLORS = ["#f97316", "#3b82f6", "#10b981", "#ec4899", "#8b5cf6"];
 
   function updateCatcherUI() {
-    if (catchCountBadge) catchCountBadge.textContent = `Catch ${state.catcher.catches}`;
-    if (catchStreakBadge) catchStreakBadge.textContent = `Rally ${state.catcher.rally}`;
-    if (catchDropBadge) catchDropBadge.textContent = `Miss ${state.catcher.misses}`;
+    const c = state.catcher;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+    const isCatcherOnly = isPaired && c.role === "catcher";
+    if (catchCountBadge) catchCountBadge.textContent = isCatcherOnly ? `Catch ${c.catches}` : `Throws ${c.rally}`;
+    if (catchStreakBadge) catchStreakBadge.textContent = `Rally ${c.rally}`;
+    if (catchDropBadge) catchDropBadge.textContent = `Miss ${c.misses}`;
+    if (newBallBtn) {
+      newBallBtn.hidden = isCatcherOnly;
+    }
+    if (padHint && state.tool === "catcher") {
+      padHint.textContent = isCatcherOnly
+        ? "Catcher screen: move your red net on screen to catch!"
+        : "Creator: drag & fling ball toward edge for friend to catch!";
+    }
   }
 
   function spawnReadyBall(xNorm, yNorm, color) {
@@ -2029,6 +2041,7 @@
   function spawnIncomingBall(msg) {
     const c = state.catcher;
     c.active = true;
+    c.role = "catcher";
     c.held = false;
     const enterX = msg.side === "right" ? 0.99 : 0.01;
     c.ball = {
@@ -2155,9 +2168,16 @@
     }
   }
 
-  function updateCatcherNet() {
+  function shouldShowCatcherNet() {
     const c = state.catcher;
-    if (!c.active || !c.cursorActive) return;
+    if (!c.active || !c.cursorActive) return false;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+    return !isPaired || c.role === "catcher";
+  }
+
+  function updateCatcherNet() {
+    if (!shouldShowCatcherNet()) return;
+    const c = state.catcher;
 
     const cx = c.cursorX;
     const cy = c.cursorY;
@@ -2252,8 +2272,8 @@
   }
 
   function drawCatcherNetBack(ctx) {
+    if (!shouldShowCatcherNet() || !state.catcher.net.nodes) return;
     const c = state.catcher;
-    if (!c.active || !c.cursorActive || !c.net.nodes) return;
 
     const cx = c.cursorX;
     const cy = c.cursorY;
@@ -2373,8 +2393,8 @@
   }
 
   function drawCatcherNetFront(ctx) {
+    if (!shouldShowCatcherNet() || !state.catcher.net.nodes) return;
     const c = state.catcher;
-    if (!c.active || !c.cursorActive || !c.net.nodes) return;
 
     const cx = c.cursorX;
     const cy = c.cursorY;
@@ -2465,19 +2485,21 @@
         c.catches += 1;
         c.rally += 1;
         impulseCatcherNet(b.vxNorm * w, b.vyNorm * h);
-        b.owner = "me";
-        b.resting = true;
-        b.vxNorm = 0;
-        b.vyNorm = 0;
-        b.trail = [];
-        b.squashX = 1.28;
-        b.squashY = 0.74;
         playSound("catch");
         addArcheryPopup(bx, Math.max(40, by - 42), `🥅 Caught! Rally x${c.rally}`, "#16a34a");
-        updateCatcherUI();
         if (isPaired) {
+          c.ball = null;
           publishMessage({ t: "catcher_caught", rally: c.rally }, state.targetCode);
+        } else {
+          b.owner = "me";
+          b.resting = true;
+          b.vxNorm = 0;
+          b.vyNorm = 0;
+          b.trail = [];
+          b.squashX = 1.28;
+          b.squashY = 0.74;
         }
+        updateCatcherUI();
         if (state.tool === "catcher") drawCatcherPadPreview();
         return;
       }
@@ -2521,9 +2543,11 @@
       addArcheryPopup(Math.max(70, Math.min(w - 70, bx)), Math.min(h - 60, by), "💨 Missed!", "#ef4444");
       updateCatcherUI();
       if (isPaired) {
+        c.ball = null;
         publishMessage({ t: "catcher_miss" }, state.targetCode);
+      } else {
+        spawnReadyBall(0.25, 0.55, b.color);
       }
-      spawnReadyBall(0.25, 0.55, b.color);
       return;
     }
 
@@ -2667,10 +2691,17 @@
       padCtx.arc(bx - 3, by - 3, 2.8, 0, Math.PI * 2);
       padCtx.fill();
     } else {
+      const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
       padCtx.textAlign = "center";
       padCtx.fillStyle = "#64748b";
       padCtx.font = "700 11px Inter, sans-serif";
-      padCtx.fillText("Ball is on Friend's screen! Wait for return or click ⚾ New", w * 0.5, h * 0.5);
+      padCtx.fillText(
+        isPaired && c.role === "catcher"
+          ? "🥅 Catcher Mode: Move your net on screen to catch!"
+          : "Ball flying to Friend! Waiting for catch or click ⚾ New",
+        w * 0.5,
+        h * 0.5
+      );
     }
     padCtx.restore();
   }
@@ -3237,16 +3268,30 @@
     else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
     else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
     else if (msg.t === "arrow") spawnIncomingArrow(msg);
-    else if (msg.t === "catcher_ball") spawnIncomingBall(msg);
+    else if (msg.t === "catcher_start") {
+      state.catcher.role = "catcher";
+      state.catcher.active = true;
+      state.catcher.ball = null;
+      updateCatcherUI();
+      startAnimLoop();
+      if (state.tool === "catcher") drawCatcherPadPreview();
+    } else if (msg.t === "catcher_ball") spawnIncomingBall(msg);
     else if (msg.t === "catcher_caught") {
       state.catcher.rally = msg.rally || (state.catcher.rally + 1);
       playSound("catch");
-      addArcheryPopup(window.innerWidth * 0.5, 80, `🧤 Friend Caught! Rally x${state.catcher.rally}`, "#16a34a");
+      addArcheryPopup(window.innerWidth * 0.5, 80, `🥅 Friend Caught! Rally x${state.catcher.rally}`, "#16a34a");
+      if (state.catcher.role === "thrower" && !state.catcher.ball) {
+        spawnReadyBall(0.28, 0.55);
+      }
       updateCatcherUI();
       startAnimLoop();
     } else if (msg.t === "catcher_miss") {
       state.catcher.rally = 0;
-      addArcheryPopup(window.innerWidth * 0.5, 80, "🔥 Friend Missed!", "#f97316");
+      state.catcher.misses += 1;
+      addArcheryPopup(window.innerWidth * 0.5, 80, "💨 Friend Missed!", "#f97316");
+      if (state.catcher.role === "thrower" && !state.catcher.ball) {
+        spawnReadyBall(0.28, 0.55);
+      }
       updateCatcherUI();
       startAnimLoop();
     }
@@ -3503,11 +3548,15 @@
     }
     if (tool === "catcher") {
       state.catcher.active = true;
+      state.catcher.role = "thrower";
       if (!state.catcher.ball) {
         spawnReadyBall(0.28, 0.55);
       } else {
         startAnimLoop();
         setTimeout(drawCatcherPadPreview, 0);
+      }
+      if (state.connected && state.targetCode.length === 4) {
+        publishMessage({ t: "catcher_start" }, state.targetCode);
       }
       updateCatcherUI();
     } else {
@@ -3601,6 +3650,8 @@
         aimArcheryFromPad(pt);
       } else if (state.tool === "catcher") {
         const c = state.catcher;
+        const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+        if (isPaired && c.role === "catcher") return;
         if (!c.ball) spawnReadyBall(pt.x, pt.y);
         c.held = true;
         c.dragSource = "pad";
@@ -3973,7 +4024,12 @@
 
   if (newBallBtn) {
     newBallBtn.addEventListener("click", () => {
+      state.catcher.role = "thrower";
       spawnReadyBall(0.25, 0.55);
+      if (state.connected && state.targetCode.length === 4) {
+        publishMessage({ t: "catcher_start" }, state.targetCode);
+      }
+      updateCatcherUI();
       drawCatcherPadPreview();
     });
   }
@@ -4000,6 +4056,8 @@
 
   window.addEventListener("pointerdown", (e) => {
     const c = state.catcher;
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+    if (isPaired && c.role === "catcher") return;
     if (!c.ball || c.held) return;
     if (e.target && e.target.closest("#prankPanel")) return;
     const bx = c.ball.xNorm * window.innerWidth;
@@ -4066,6 +4124,8 @@
         shootMyArrow();
         drawArcheryPadPreview();
       } else if (state.tool === "catcher") {
+        const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+        if (isPaired && state.catcher.role === "catcher") return;
         if (!state.catcher.ball) spawnReadyBall(0.25, 0.55);
         state.catcher.ball.xNorm = 0.28;
         state.catcher.ball.yNorm = 0.58;
