@@ -842,6 +842,69 @@
       return hit ? out : null;
     }
 
+    stepItemBallistics(it, halfH) {
+      const hOff = typeof halfH === "number" ? halfH : 0.22;
+      if (it.thrownByMe) {
+        if (typeof it.vx3d !== "number") {
+          const dir = (it.vxNorm || 0) < 0 || (it.wx || 0) < 0 ? -1 : 1;
+          it.vx3d = dir * Math.max(0.32, Math.abs(it.vxNorm || 0.036) * 9.5);
+          it.vz3d = 0;
+          it.wvy = typeof it.wvy === "number" ? it.wvy : 0.14;
+        }
+        it.wx = (it.wx || 0) + it.vx3d;
+        it.wz = Math.max(-2.05, Math.min(2.05, (it.wz || 0) + (it.vz3d || 0)));
+        it.wvy = (typeof it.wvy === "number" ? it.wvy : 0.12) - 0.022;
+        it.wy = (typeof it.wy === "number" ? it.wy : BOARD_TOP_Y + hOff + 0.3) + it.wvy;
+        it.rot = (it.rot || 0) + (it.vx3d >= 0 ? -0.15 : 0.15);
+        it.xNorm = it.wx / 10.6 + 0.5;
+
+        const surfY = this.surfaceYAt(it.wx, it.wz) + hOff;
+        if (it.wy <= surfY && Math.abs(it.wx) < 5.0) {
+          it.wy = surfY;
+          it.wvy = Math.abs(it.wvy) > 0.06 ? -it.wvy * 0.28 : 0;
+          it.vx3d *= 0.82;
+          it.vz3d = (it.vz3d || 0) * 0.82;
+          if (it.wvy === 0 && Math.abs(it.vx3d) < 0.04) {
+            it.vx3d = 0;
+            it.thrownByMe = false;
+          }
+        }
+      } else if (it.fromFriend) {
+        if (typeof it.vx3d !== "number") {
+          const enterLeft = (it.xNorm || 0.5) < 0.5;
+          it.wx = enterLeft ? -5.05 : 5.05;
+          it.wz = (Math.random() - 0.5) * 1.1 + 0.1;
+          it.wy = BOARD_TOP_Y + 1.35;
+          const targetX = enterLeft ? -0.9 + Math.random() * 1.3 : 0.9 - Math.random() * 1.3;
+          const flightFrames = 20;
+          const g = 0.024;
+          it.vx3d = (targetX - it.wx) / flightFrames;
+          it.vz3d = 0;
+          it.wvy = ((BOARD_TOP_Y + hOff) - it.wy + 0.5 * g * flightFrames * flightFrames) / flightFrames;
+          it.friendBounces = 0;
+        }
+        it.wx += it.vx3d;
+        it.wvy -= 0.024;
+        it.wy += it.wvy;
+        it.rot = (it.rot || 0) + (it.vx3d >= 0 ? -0.12 : 0.12);
+        it.xNorm = Math.max(0.02, Math.min(0.98, it.wx / 10.6 + 0.5));
+
+        const surfY = this.surfaceYAt(it.wx, it.wz) + hOff;
+        if (it.wy <= surfY) {
+          it.wy = surfY;
+          it.friendBounces = (it.friendBounces || 0) + 1;
+          if (it.friendBounces === 1 && Math.abs(it.wvy) > 0.06) {
+            it.wvy = 0.065;
+            it.vx3d *= 0.28;
+          } else {
+            it.wvy = 0;
+            it.vx3d = 0;
+            it.fromFriend = false;
+          }
+        }
+      }
+    }
+
     syncItems(items, order, mode) {
       if (!this.initialized) return;
       this.knifeMode = mode === "toss" ? "toss" : "cut";
@@ -1005,10 +1068,7 @@
           } else {
             const targetSurf = this.surfaceYAt(it.wx, it.wz) + cfg.halfH;
             if (it.thrownByMe || it.fromFriend) {
-              const pt = this.normToWorld(it.xNorm, it.yNorm, false);
-              it.wx = pt.x;
-              it.wz = pt.z;
-              it.wy = targetSurf + Math.max(0, (0.55 - it.yNorm) * 2.2);
+              this.stepItemBallistics(it, cfg.halfH);
             } else {
               it.wvy = (it.wvy || 0) - 0.011;
               it.wy = (it.wy || targetSurf + 0.5) + it.wvy;
@@ -1019,6 +1079,7 @@
             }
             pc.mesh.position.set(it.wx, it.wy, it.wz);
             pc.mesh.rotation.y = it.rot || 0;
+            pc.mesh.rotation.z = (it.thrownByMe || it.fromFriend) ? Math.max(-0.45, Math.min(0.45, -(it.vx3d || 0) * 1.1)) : 0;
             pc.mesh.scale.setScalar(1);
           }
           const scr = this.projectWorldToScreen(pc.mesh.position);
@@ -1026,6 +1087,9 @@
           it.screenY = scr.y;
           it.onBoard = this.isPointOnBoard(it.wx, it.wz);
         } else {
+          if (it.thrownByMe || it.fromFriend) {
+            this.stepItemBallistics(it, 0.16);
+          }
           const avg = new THREE.Vector3();
           entry.pieces.forEach((hf, idx) => {
             const baseHalfH = (hf.mesh && hf.mesh.userData && hf.mesh.userData.baseHalfH) || 0.14;
@@ -1055,11 +1119,10 @@
               hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.22;
               hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
             } else if (it.thrownByMe || it.fromFriend) {
-              const pt = this.normToWorld(it.xNorm, it.yNorm, false);
-              it.wx = pt.x;
-              it.wz = pt.z;
-              const ox = (idx - (entry.pieces.length - 1) * 0.5) * 0.18;
-              hf.mesh.position.set(it.wx + ox, BOARD_TOP_Y + 0.45, it.wz);
+              const offsetAngle = (idx / Math.max(1, entry.pieces.length)) * Math.PI * 2;
+              const ox = entry.pieces.length > 1 ? Math.cos(offsetAngle) * 0.18 : 0;
+              const oz = entry.pieces.length > 1 ? Math.sin(offsetAngle) * 0.18 : 0;
+              hf.mesh.position.set(it.wx + ox, Math.max(BOARD_TOP_Y + restOffsetY, it.wy), it.wz + oz);
               hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.22;
               hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
             } else {
@@ -1410,12 +1473,14 @@
         if (it) {
           it.held = false;
           let vx = 0;
+          let vz = 0;
           if (samples.length >= 2) {
             const last = samples[samples.length - 1];
-            const first = samples[0];
+            const first = samples[Math.max(0, samples.length - 4)];
             const dt = Math.max(16, last.t - first.t);
             const frames = dt / 16.67;
             vx = (last.x - first.x) / frames;
+            vz = (last.z - first.z) / frames;
           }
           // 1. Dropped onto 3D Porcelain Serving Plate
           const distToPlate = Math.hypot(it.wx - PLATE_POS.x, it.wz - PLATE_POS.z);
@@ -1426,10 +1491,19 @@
           // 2. Dragged & thrown toward left/right side to pass to other screen
           const farLeft = it.wx < -3.75;
           const farRight = it.wx > 4.9;
-          if (farLeft || farRight || (Math.abs(vx) > 0.16 && Math.abs(it.wx) > 2.2)) {
+          if (farLeft || farRight || (Math.abs(vx) > 0.14 && Math.abs(it.wx) > 2.0)) {
             const dir = (farLeft || vx < 0) ? -1 : 1;
-            const speed = Math.max(0.014, Math.min(0.02, Math.abs(vx) * 0.08 || 0.016));
-            return { action: "toss_veg", item: it, vxNorm: dir * speed, vyNorm: -0.0085 };
+            const spd3d = Math.max(0.32, Math.min(0.48, Math.abs(vx) * 1.15 || 0.35));
+            const speed = Math.max(0.032, Math.min(0.048, spd3d / 10.6));
+            return {
+              action: "toss_veg",
+              item: it,
+              vxNorm: dir * speed,
+              vyNorm: -0.012,
+              vx3d: dir * spd3d,
+              vz3d: Math.max(-0.07, Math.min(0.07, vz * 0.6)),
+              wvy: 0.14
+            };
           }
           it.wvy = -0.015;
           return { action: "drop_veg", item: it };

@@ -3416,13 +3416,16 @@
       vy = ((last.yNorm - first.yNorm) / frames) * 1.15;
     }
 
-    if (Math.hypot(vx, vy) < 0.008) {
-      vx = item.xNorm < 0.5 ? -0.016 : 0.016;
-      vy = -0.0085;
+    if (Math.hypot(vx, vy) < 0.01) {
+      vx = item.xNorm < 0.5 ? -0.036 : 0.036;
+      vy = -0.012;
     }
 
-    item.vxNorm = Math.max(-0.021, Math.min(0.021, vx * 0.65));
-    item.vyNorm = Math.max(-0.016, Math.min(0.008, vy * 0.65));
+    item.vxNorm = Math.max(-0.048, Math.min(0.048, vx * 1.15));
+    item.vyNorm = Math.max(-0.024, Math.min(0.012, vy * 0.85));
+    item.vx3d = item.vxNorm * 10.2;
+    item.vz3d = 0;
+    item.wvy = 0.14;
     item.thrownByMe = true;
     item.held = false;
     item.fromFriend = false;
@@ -3434,9 +3437,13 @@
     item.held = false;
     item.thrownByMe = true;
     item.fromFriend = false;
-    item.vxNorm = item.xNorm < 0.5 ? -0.017 : 0.017;
-    item.vyNorm = -0.0085;
-    item.vrot = (item.vxNorm > 0 ? 1 : -1) * 0.1;
+    const dir = item.xNorm < 0.5 ? -1 : 1;
+    item.vxNorm = dir * 0.038;
+    item.vyNorm = -0.012;
+    item.vx3d = dir * 0.36;
+    item.vz3d = 0;
+    item.wvy = 0.14;
+    item.vrot = dir * 0.14;
     playSound("throw");
   }
 
@@ -3449,17 +3456,17 @@
       updateKitchenUI();
     }
     const enterLeft = msg.side === "left";
-    const gentleSpeed = Math.max(0.008, Math.min(0.013, Math.abs(msg.vxNorm || 0.011)));
+    const fastSpeed = Math.max(0.026, Math.min(0.042, Math.abs(msg.vxNorm || 0.034)));
     const item = {
       id: k.nextItemId++,
       kind: KITCHEN_ING_INFO[msg.kind] ? msg.kind : "tomato",
-      xNorm: enterLeft ? 0.1 : 0.9,
+      xNorm: enterLeft ? 0.05 : 0.95,
       yNorm: Math.max(0.24, Math.min(0.56, msg.yNorm || 0.38)),
       restY: Math.max(0.28, Math.min(0.52, msg.yNorm || 0.42)),
-      vxNorm: enterLeft ? gentleSpeed : -gentleSpeed,
-      vyNorm: -0.0065,
+      vxNorm: enterLeft ? fastSpeed : -fastSpeed,
+      vyNorm: -0.012,
       rot: msg.rot || 0,
-      vrot: msg.vrot || 0.08,
+      vrot: msg.vrot || 0.12,
       bobPhase: Math.random() * Math.PI * 2,
       cuts: msg.chopped ? 3 : 0,
       targetCuts: 3,
@@ -3509,13 +3516,13 @@
     const plateY = Math.max(0.65, (h - 72) / h);
     const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
 
+    const using3D = !!(kitchen3D && kitchen3D.initialized && kitchen3D.active);
     for (let i = k.items.length - 1; i >= 0; i--) {
       const it = k.items[i];
       if (it.held) continue;
 
       if (it.plating) {
         it.plateFrames = (it.plateFrames || 0) + 1;
-        const using3D = !!(kitchen3D && kitchen3D.initialized && kitchen3D.active);
         let arrived = false;
         if (using3D) {
           arrived = it.plateFrames >= 14;
@@ -3539,11 +3546,38 @@
         continue;
       }
 
+      if (using3D) {
+        // 3D engine drives ballistic trajectories directly; check clean edge handoff here
+        if (it.thrownByMe && (it.xNorm <= 0.0 || it.xNorm >= 1.0)) {
+          const enterSide = it.xNorm >= 1.0 ? "left" : "right";
+          const info = KITCHEN_ING_INFO[it.kind] || KITCHEN_ING_INFO.tomato;
+          if (isPaired) {
+            publishMessage({
+              t: "kitchen_toss",
+              kind: it.kind,
+              chopped: it.chopped,
+              side: enterSide,
+              yNorm: Number(Math.max(0.18, Math.min(0.68, it.yNorm || 0.4)).toFixed(4)),
+              vxNorm: Number((it.vxNorm || 0.036).toFixed(5)),
+              vyNorm: Number((it.vyNorm || -0.012).toFixed(5)),
+              rot: Number((it.rot || 0).toFixed(3)),
+              vrot: Number((it.vrot || 0.12).toFixed(4))
+            }, state.targetCode);
+            addArcheryPopup(enterSide === "left" ? w - 85 : 85, Math.max(55, (it.yNorm || 0.42) * h), `→ Sent ${info.emoji}!`, info.color);
+          } else {
+            k.passed += 1;
+            addArcheryPopup(enterSide === "left" ? w - 85 : 85, Math.max(55, (it.yNorm || 0.42) * h), `📤 Passed ${info.emoji}!`, "#f59e0b");
+          }
+          k.items.splice(i, 1);
+        }
+        continue;
+      }
+
       if (it.thrownByMe || it.fromFriend) {
         it.vxNorm *= it.fromFriend ? 0.96 : 0.988;
         it.xNorm += it.vxNorm;
         it.yNorm += it.vyNorm;
-        it.vyNorm += KITCHEN_GRAVITY * 1.45;
+        it.vyNorm += KITCHEN_GRAVITY * 6.5;
         it.rot += it.vrot;
       } else {
         // Hover smoothly in place inside the 4-ingredient prep zone (no endless falling)
@@ -3592,14 +3626,14 @@
         }
       }
 
-      // Settle thrown/incoming item onto prep zone instead of falling off-screen or disappearing
+      // Settle thrown/incoming item onto prep zone quickly
       if ((it.thrownByMe || it.fromFriend) && it.yNorm >= counterY) {
         it.yNorm = counterY;
-        it.vyNorm = -Math.abs(it.vyNorm) * 0.45;
-        it.vxNorm *= 0.82;
-        it.vrot *= 0.75;
+        it.vyNorm = -Math.abs(it.vyNorm) * 0.35;
+        it.vxNorm *= 0.7;
+        it.vrot *= 0.6;
         it.bounced += 1;
-        if (it.bounced >= 2 && Math.abs(it.vyNorm) < 0.003) {
+        if (it.bounced >= 1 && Math.abs(it.vyNorm) < 0.006) {
           it.fromFriend = false;
           it.thrownByMe = false;
           it.restY = Math.min(counterY - 0.04, 0.48);
@@ -6703,6 +6737,9 @@
         res.item.fromFriend = false;
         res.item.vxNorm = res.vxNorm;
         res.item.vyNorm = res.vyNorm;
+        res.item.vx3d = res.vx3d;
+        res.item.vz3d = res.vz3d;
+        res.item.wvy = res.wvy;
         playSound("throw");
       }
       return;
