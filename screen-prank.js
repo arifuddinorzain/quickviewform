@@ -141,7 +141,14 @@
       dragSamples: [],
       cursorX: -100,
       cursorY: -100,
-      cursorActive: false
+      cursorActive: false,
+      net: {
+        nodes: null,
+        angle: 0,
+        prevX: -100,
+        prevY: -100,
+        catchImpulse: 0
+      }
     }
   };
 
@@ -2090,8 +2097,319 @@
     startAnimLoop();
   }
 
+  // =========================================================
+  // PHYSICS CATCHING NET (matches red-rimmed mesh net)
+  // =========================================================
+  const NET_ROWS = 7;
+  const NET_COLS = 4;
+  const NET_RX = 23;
+  const NET_RY = 33;
+
+  function getNetRimPoint(cx, cy, tilt, rowIdx) {
+    const t = -Math.PI * 0.48 + (rowIdx / (NET_ROWS - 1)) * (Math.PI * 0.96);
+    const lx = Math.cos(t) * NET_RX;
+    const ly = Math.sin(t) * NET_RY;
+    const cosA = Math.cos(tilt);
+    const sinA = Math.sin(tilt);
+    return {
+      x: cx + lx * cosA - ly * sinA,
+      y: cy + lx * sinA + ly * cosA
+    };
+  }
+
+  function initCatcherNet(cx, cy) {
+    const c = state.catcher;
+    const tilt = -0.35;
+    const nodes = [];
+    for (let col = 0; col < NET_COLS; col++) {
+      const rowArr = [];
+      for (let row = 0; row < NET_ROWS; row++) {
+        const rim = getNetRimPoint(cx, cy, tilt, row);
+        const depth = col * 14;
+        const taper = 1 - col * 0.19;
+        rowArr.push({
+          x: cx + (rim.x - cx) * taper + depth * 0.85,
+          y: cy + (rim.y - cy) * taper + depth * 0.45,
+          vx: 0,
+          vy: 0
+        });
+      }
+      nodes.push(rowArr);
+    }
+    c.net.nodes = nodes;
+    c.net.prevX = cx;
+    c.net.prevY = cy;
+  }
+
+  function impulseCatcherNet(vxPx, vyPx) {
+    const net = state.catcher.net;
+    if (!net.nodes) return;
+    net.catchImpulse = 1;
+    for (let col = 1; col < NET_COLS; col++) {
+      const factor = col / (NET_COLS - 1);
+      for (let row = 0; row < NET_ROWS; row++) {
+        const n = net.nodes[col][row];
+        n.vx += vxPx * factor * 0.85;
+        n.vy += vyPx * factor * 0.85;
+      }
+    }
+  }
+
+  function updateCatcherNet() {
+    const c = state.catcher;
+    if (!c.active || !c.cursorActive) return;
+
+    const cx = c.cursorX;
+    const cy = c.cursorY;
+    const net = c.net;
+
+    if (!net.nodes) {
+      initCatcherNet(cx, cy);
+      return;
+    }
+
+    const moveVx = cx - net.prevX;
+    const moveVy = cy - net.prevY;
+    net.prevX = cx;
+    net.prevY = cy;
+
+    // Swing tilt driven by pointer horizontal speed
+    const targetAngle = Math.max(-0.42, Math.min(0.42, moveVx * 0.014));
+    net.angle += (targetAngle - net.angle) * 0.22;
+    if (net.catchImpulse > 0) net.catchImpulse = Math.max(0, net.catchImpulse - 0.06);
+
+    const tilt = -0.35 + net.angle;
+    const nodes = net.nodes;
+
+    // Pin col 0 onto the red hoop rim
+    for (let row = 0; row < NET_ROWS; row++) {
+      const rim = getNetRimPoint(cx, cy, tilt, row);
+      nodes[0][row].x = rim.x;
+      nodes[0][row].y = rim.y;
+      nodes[0][row].vx = moveVx;
+      nodes[0][row].vy = moveVy;
+    }
+
+    // Integrate free mesh cloth nodes (gravity + air drag + trailing inertia)
+    for (let col = 1; col < NET_COLS; col++) {
+      for (let row = 0; row < NET_ROWS; row++) {
+        const n = nodes[col][row];
+        n.vy += 0.44;
+        n.vx = (n.vx - moveVx * 0.06) * 0.84;
+        n.vy = (n.vy - moveVy * 0.06) * 0.84;
+        n.x += n.vx;
+        n.y += n.vy;
+
+        // Gentle back-pull so the net keeps its bag silhouette even when resting
+        const rim = nodes[0][row];
+        const restTaper = 1 - col * 0.18;
+        const restX = cx + (rim.x - cx) * restTaper + col * 13 * Math.cos(tilt + 0.15);
+        const restY = cy + (rim.y - cy) * restTaper + col * 11;
+        n.x += (restX - n.x) * 0.09;
+        n.y += (restY - n.y) * 0.09;
+      }
+    }
+
+    // Spring distance constraints (3 iterations for crisp non-stretchy mesh)
+    for (let iter = 0; iter < 3; iter++) {
+      for (let col = 0; col < NET_COLS; col++) {
+        for (let row = 0; row < NET_ROWS; row++) {
+          const a = nodes[col][row];
+          // Rib link (col -> col+1)
+          if (col < NET_COLS - 1) {
+            const b = nodes[col + 1][row];
+            const restLen = 14;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const d = Math.hypot(dx, dy) || 0.001;
+            const diff = (d - restLen) / d;
+            if (col === 0) {
+              b.x -= dx * diff * 0.85;
+              b.y -= dy * diff * 0.85;
+            } else {
+              a.x += dx * diff * 0.42;
+              a.y += dy * diff * 0.42;
+              b.x -= dx * diff * 0.42;
+              b.y -= dy * diff * 0.42;
+            }
+          }
+          // Cross-ring link (row -> row+1)
+          if (col > 0 && row < NET_ROWS - 1) {
+            const b = nodes[col][row + 1];
+            const restRing = (NET_RY * 2 / (NET_ROWS - 1)) * (1 - col * 0.22);
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const d = Math.hypot(dx, dy) || 0.001;
+            const diff = (d - restRing) / d;
+            a.x += dx * diff * 0.35;
+            a.y += dy * diff * 0.35;
+            b.x -= dx * diff * 0.35;
+            b.y -= dy * diff * 0.35;
+          }
+        }
+      }
+    }
+  }
+
+  function drawCatcherNetBack(ctx) {
+    const c = state.catcher;
+    if (!c.active || !c.cursorActive || !c.net.nodes) return;
+
+    const cx = c.cursorX;
+    const cy = c.cursorY;
+    const tilt = -0.35 + c.net.angle;
+    const nodes = c.net.nodes;
+
+    ctx.save();
+
+    // 1) Handle (metallic shaft + red grip extending down-left like reference image)
+    const handleAng = tilt + 2.28; // down-left angle
+    const attachX = cx + Math.cos(tilt + 2.25) * NET_RX * 0.9;
+    const attachY = cy + Math.sin(tilt + 2.25) * NET_RY * 0.85;
+    const shaftEndX = attachX + Math.cos(handleAng) * 30;
+    const shaftEndY = attachY + Math.sin(handleAng) * 30;
+    const gripEndX = shaftEndX + Math.cos(handleAng) * 34;
+    const gripEndY = shaftEndY + Math.sin(handleAng) * 34;
+
+    // Metal shaft
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(attachX, attachY);
+    ctx.lineTo(shaftEndX, shaftEndY);
+    ctx.stroke();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(attachX, attachY);
+    ctx.lineTo(shaftEndX, shaftEndY);
+    ctx.stroke();
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(attachX - 1, attachY - 1);
+    ctx.lineTo(shaftEndX - 1, shaftEndY - 1);
+    ctx.stroke();
+
+    // Red handle grip
+    ctx.strokeStyle = "#7f1d1d";
+    ctx.lineWidth = 11.5;
+    ctx.beginPath();
+    ctx.moveTo(shaftEndX, shaftEndY);
+    ctx.lineTo(gripEndX, gripEndY);
+    ctx.stroke();
+    ctx.strokeStyle = "#dc2626";
+    ctx.lineWidth = 8.2;
+    ctx.beginPath();
+    ctx.moveTo(shaftEndX, shaftEndY);
+    ctx.lineTo(gripEndX, gripEndY);
+    ctx.stroke();
+    ctx.strokeStyle = "#fca5a5";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(shaftEndX - 1.5, shaftEndY - 1.5);
+    ctx.lineTo(gripEndX - 1.5, gripEndY - 1.5);
+    ctx.stroke();
+
+    // 2) Mesh bag translucent fill
+    ctx.fillStyle = "rgba(255, 255, 255, 0.36)";
+    ctx.beginPath();
+    ctx.moveTo(nodes[0][0].x, nodes[0][0].y);
+    for (let col = 1; col < NET_COLS; col++) {
+      ctx.lineTo(nodes[col][0].x, nodes[col][0].y);
+    }
+    for (let row = 1; row < NET_ROWS; row++) {
+      ctx.lineTo(nodes[NET_COLS - 1][row].x, nodes[NET_COLS - 1][row].y);
+    }
+    for (let col = NET_COLS - 2; col >= 0; col--) {
+      ctx.lineTo(nodes[col][NET_ROWS - 1].x, nodes[col][NET_ROWS - 1].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // 3) Criss-cross mesh strings (ribs + rings + diagonal weave)
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (let row = 0; row < NET_ROWS; row++) {
+      ctx.moveTo(nodes[0][row].x, nodes[0][row].y);
+      for (let col = 1; col < NET_COLS; col++) {
+        ctx.lineTo(nodes[col][row].x, nodes[col][row].y);
+      }
+    }
+    for (let col = 1; col < NET_COLS; col++) {
+      ctx.moveTo(nodes[col][0].x, nodes[col][0].y);
+      for (let row = 1; row < NET_ROWS; row++) {
+        ctx.lineTo(nodes[col][row].x, nodes[col][row].y);
+      }
+    }
+    // Diagonal weave lines for authentic net diamond pattern
+    for (let col = 0; col < NET_COLS - 1; col++) {
+      for (let row = 0; row < NET_ROWS - 1; row++) {
+        ctx.moveTo(nodes[col][row].x, nodes[col][row].y);
+        ctx.lineTo(nodes[col + 1][row + 1].x, nodes[col + 1][row + 1].y);
+        ctx.moveTo(nodes[col + 1][row].x, nodes[col + 1][row].y);
+        ctx.lineTo(nodes[col][row + 1].x, nodes[col][row + 1].y);
+      }
+    }
+    ctx.stroke();
+
+    // 4) Back half of the red hoop rim
+    ctx.translate(cx, cy);
+    ctx.rotate(tilt);
+    ctx.strokeStyle = "#7f1d1d";
+    ctx.lineWidth = 8.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, NET_RX, NET_RY, 0, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+    ctx.strokeStyle = "#b91c1c";
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, NET_RX, NET_RY, 0, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawCatcherNetFront(ctx) {
+    const c = state.catcher;
+    if (!c.active || !c.cursorActive || !c.net.nodes) return;
+
+    const cx = c.cursorX;
+    const cy = c.cursorY;
+    const tilt = -0.35 + c.net.angle;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(tilt);
+
+    // Front half of red hoop rim (sits in front of caught ball!)
+    ctx.strokeStyle = "#7f1d1d";
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, NET_RX, NET_RY, 0, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, NET_RX, NET_RY, 0, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.stroke();
+
+    // Specular highlight along outer front rim
+    ctx.strokeStyle = "rgba(254, 202, 202, 0.85)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(-1, -1, NET_RX - 1, NET_RY - 1, 0, Math.PI * 0.68, Math.PI * 1.32);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   function updateCatcher(w, h) {
     const c = state.catcher;
+    updateCatcherNet();
     const b = c.ball;
     if (!b) return;
 
@@ -2140,12 +2458,13 @@
     const bx = b.xNorm * w;
     const by = b.yNorm * h;
 
-    // Catch check: if incoming friend ball touches your cursor Catcher Ring!
+    // Catch check: if incoming friend ball touches your Catching Net!
     if (b.owner === "friend" && c.cursorActive) {
       const dist = Math.hypot(bx - c.cursorX, by - c.cursorY);
-      if (dist <= 52) {
+      if (dist <= 54) {
         c.catches += 1;
         c.rally += 1;
+        impulseCatcherNet(b.vxNorm * w, b.vyNorm * h);
         b.owner = "me";
         b.resting = true;
         b.vxNorm = 0;
@@ -2154,7 +2473,7 @@
         b.squashX = 1.28;
         b.squashY = 0.74;
         playSound("catch");
-        addArcheryPopup(bx, Math.max(40, by - 34), `🧤 Caught! Rally x${c.rally}`, "#16a34a");
+        addArcheryPopup(bx, Math.max(40, by - 42), `🥅 Caught! Rally x${c.rally}`, "#16a34a");
         updateCatcherUI();
         if (isPaired) {
           publishMessage({ t: "catcher_caught", rally: c.rally }, state.targetCode);
@@ -2219,28 +2538,13 @@
   function drawCatcher(ctx, w, h) {
     const c = state.catcher;
     const b = c.ball;
-    if (!b) return;
 
-    // Draw Catcher Glove Ring at cursor whenever an incoming friend ball is flying!
-    if (b.owner === "friend" && c.cursorActive) {
-      ctx.save();
-      ctx.translate(c.cursorX, c.cursorY);
-      ctx.strokeStyle = "#10b981";
-      ctx.lineWidth = 3;
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.arc(0, 0, 34, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
-      ctx.beginPath();
-      ctx.arc(0, 0, 34, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.font = "700 10px Inter, sans-serif";
-      ctx.fillStyle = "#065f46";
-      ctx.textAlign = "center";
-      ctx.fillText("CATCH", 0, -40);
-      ctx.restore();
+    // Draw back of physics net (handle + mesh pouch + back rim)
+    drawCatcherNetBack(ctx);
+
+    if (!b) {
+      drawCatcherNetFront(ctx);
+      return;
     }
 
     const bx = b.xNorm * w;
@@ -2320,6 +2624,9 @@
     ctx.stroke();
 
     ctx.restore();
+
+    // Draw front red rim over the ball so ball sits inside the hoop
+    drawCatcherNetFront(ctx);
   }
 
   function drawCatcherPadPreview() {
@@ -3204,7 +3511,7 @@
       }
       updateCatcherUI();
     } else {
-      state.catcher.active = false;
+      state.catcher.active = !!state.catcher.ball;
     }
     if (padHint) {
       padHint.textContent =
@@ -3676,6 +3983,7 @@
     state.catcher.cursorX = clientX;
     state.catcher.cursorY = clientY;
     state.catcher.cursorActive = true;
+    if (state.catcher.active) startAnimLoop();
     if (state.catcher.held && state.catcher.dragSource === "screen" && state.catcher.ball) {
       const nx = Math.max(0.02, Math.min(0.98, clientX / window.innerWidth));
       const ny = Math.max(0.02, Math.min(0.98, clientY / window.innerHeight));
