@@ -3403,13 +3403,13 @@
       vy = ((last.yNorm - first.yNorm) / frames) * 1.15;
     }
 
-    if (Math.hypot(vx, vy) < 0.01) {
-      vx = item.xNorm < 0.5 ? -0.022 : 0.022;
-      vy = -0.011;
+    if (Math.hypot(vx, vy) < 0.008) {
+      vx = item.xNorm < 0.5 ? -0.016 : 0.016;
+      vy = -0.0085;
     }
 
-    item.vxNorm = Math.max(-0.042, Math.min(0.042, vx));
-    item.vyNorm = Math.max(-0.036, Math.min(0.016, vy));
+    item.vxNorm = Math.max(-0.021, Math.min(0.021, vx * 0.65));
+    item.vyNorm = Math.max(-0.016, Math.min(0.008, vy * 0.65));
     item.thrownByMe = true;
     item.held = false;
     item.fromFriend = false;
@@ -3421,9 +3421,9 @@
     item.held = false;
     item.thrownByMe = true;
     item.fromFriend = false;
-    item.vxNorm = item.xNorm < 0.5 ? -0.025 : 0.025;
-    item.vyNorm = -0.012;
-    item.vrot = (item.vxNorm > 0 ? 1 : -1) * 0.14;
+    item.vxNorm = item.xNorm < 0.5 ? -0.017 : 0.017;
+    item.vyNorm = -0.0085;
+    item.vrot = (item.vxNorm > 0 ? 1 : -1) * 0.1;
     playSound("throw");
   }
 
@@ -3436,14 +3436,15 @@
       updateKitchenUI();
     }
     const enterLeft = msg.side === "left";
+    const gentleSpeed = Math.max(0.008, Math.min(0.013, Math.abs(msg.vxNorm || 0.011)));
     const item = {
       id: k.nextItemId++,
       kind: KITCHEN_ING_INFO[msg.kind] ? msg.kind : "tomato",
-      xNorm: enterLeft ? 0.03 : 0.97,
-      yNorm: Math.max(0.12, Math.min(0.75, msg.yNorm || 0.42)),
-      restY: Math.max(0.26, Math.min(0.55, msg.yNorm || 0.42)),
-      vxNorm: enterLeft ? Math.max(0.01, Math.abs(msg.vxNorm || 0.018)) : -Math.max(0.01, Math.abs(msg.vxNorm || 0.018)),
-      vyNorm: typeof msg.vyNorm === "number" ? Math.max(-0.022, Math.min(0.012, msg.vyNorm)) : -0.01,
+      xNorm: enterLeft ? 0.1 : 0.9,
+      yNorm: Math.max(0.24, Math.min(0.56, msg.yNorm || 0.38)),
+      restY: Math.max(0.28, Math.min(0.52, msg.yNorm || 0.42)),
+      vxNorm: enterLeft ? gentleSpeed : -gentleSpeed,
+      vyNorm: -0.0065,
       rot: msg.rot || 0,
       vrot: msg.vrot || 0.08,
       bobPhase: Math.random() * Math.PI * 2,
@@ -3517,6 +3518,7 @@
       }
 
       if (it.thrownByMe || it.fromFriend) {
+        it.vxNorm *= it.fromFriend ? 0.96 : 0.988;
         it.xNorm += it.vxNorm;
         it.yNorm += it.vyNorm;
         it.vyNorm += KITCHEN_GRAVITY * 1.45;

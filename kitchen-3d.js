@@ -311,10 +311,10 @@
       this.materials = {};
 
       this.knifeGroup = null;
-      this.knifeBladeTipLocal = new THREE.Vector3(0.95, 0, 0);
-      this.knifeBladeHeelLocal = new THREE.Vector3(-0.2, 0, 0);
-      this.knifeTargetPos = new THREE.Vector3(0.4, 0.72, 1.15);
-      this.knifePrevPos = new THREE.Vector3(0.4, 0.72, 1.15);
+      this.knifeBladeTipLocal = new THREE.Vector3(1.62, 0, 0);
+      this.knifeBladeHeelLocal = new THREE.Vector3(0.48, 0, 0);
+      this.knifeTargetPos = new THREE.Vector3(1.15, 0.72, 1.25);
+      this.knifePrevPos = new THREE.Vector3(1.15, 0.72, 1.25);
       this.knifeChopTimer = 0;
       this.knifeHeld = false;
       this.knifeMode = "cut";
@@ -477,40 +477,8 @@
     buildChefKnifeModel(isGhost) {
       const grp = new THREE.Group();
 
-      // Tapered 3D stainless-steel chef knife blade (ExtrudeGeometry)
-      const bladeShape = new THREE.Shape();
-      bladeShape.moveTo(-0.22, -0.14);
-      bladeShape.lineTo(1.02, -0.05);
-      bladeShape.quadraticCurveTo(1.12, 0.05, 0.85, 0.16);
-      bladeShape.lineTo(-0.22, 0.2);
-      bladeShape.closePath();
-
-      const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-        depth: 0.032,
-        bevelEnabled: true,
-        bevelThickness: 0.01,
-        bevelSize: 0.012,
-        bevelSegments: 2
-      });
-      bladeGeo.translate(0, 0, -0.016);
-
-      const bladeMat = new THREE.MeshStandardMaterial({
-        color: isGhost ? 0x93c5fd : 0xe2e8f0,
-        metalness: 0.86,
-        roughness: 0.18,
-        transparent: !!isGhost,
-        opacity: isGhost ? 0.42 : 1
-      });
-      const blade = new THREE.Mesh(bladeGeo, bladeMat);
-      blade.rotation.x = Math.PI * 0.5;
-      blade.rotation.y = 0;
-      // Rotate blade upright like a real cutting chef knife (edge facing down -Y, spine +Y)
-      blade.rotation.set(0, 0, 0);
-      blade.castShadow = !isGhost;
-      grp.add(blade);
-
-      // Brass bolster
-      const bolGeo = new THREE.BoxGeometry(0.11, 0.24, 0.09);
+      // Origin (0, 0, 0) is centered right on the knife handle so the mouse cursor holds the handle!
+      // Sculpted walnut handle spanning x in [-0.36, +0.36]
       const bolMat = new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
         metalness: 0.82,
@@ -518,13 +486,7 @@
         transparent: !!isGhost,
         opacity: isGhost ? 0.42 : 1
       });
-      const bolster = new THREE.Mesh(bolGeo, bolMat);
-      bolster.position.set(-0.26, 0.05, 0);
-      bolster.castShadow = !isGhost;
-      grp.add(bolster);
-
-      // Sculpted walnut handle
-      const handleGeo = new THREE.BoxGeometry(0.76, 0.17, 0.11);
+      const handleGeo = new THREE.BoxGeometry(0.72, 0.16, 0.105);
       const handleMat = new THREE.MeshStandardMaterial({
         color: isGhost ? 0x64748b : 0x5c2c0e,
         roughness: 0.52,
@@ -533,21 +495,55 @@
         opacity: isGhost ? 0.42 : 1
       });
       const handle = new THREE.Mesh(handleGeo, handleMat);
-      handle.position.set(-0.66, 0.07, 0);
+      handle.position.set(0, 0.04, 0);
       handle.castShadow = !isGhost;
       grp.add(handle);
 
-      // 3 brass rivets along walnut handle
-      const rivetGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.125, 10);
-      [-0.45, -0.66, -0.86].forEach((rx) => {
+      // 3 brass rivets along walnut handle centered at cursor
+      const rivetGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.118, 10);
+      [-0.2, 0, 0.2].forEach((rx) => {
         const rivet = new THREE.Mesh(rivetGeo, bolMat);
         rivet.rotation.x = Math.PI * 0.5;
-        rivet.position.set(rx, 0.07, 0);
+        rivet.position.set(rx, 0.04, 0);
         grp.add(rivet);
       });
 
+      // Brass bolster collar at front of handle
+      const bolGeo = new THREE.BoxGeometry(0.11, 0.22, 0.088);
+      const bolster = new THREE.Mesh(bolGeo, bolMat);
+      bolster.position.set(0.41, 0.01, 0);
+      bolster.castShadow = !isGhost;
+      grp.add(bolster);
+
+      // Proper Chef's Knife Blade extending forward (+X): straight top spine (+Y), curved sharp belly (-Y)
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(0.46, 0.13);
+      bladeShape.lineTo(1.68, 0.02);
+      bladeShape.quadraticCurveTo(1.22, -0.22, 0.46, -0.22);
+      bladeShape.closePath();
+
+      const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+        depth: 0.028,
+        bevelEnabled: true,
+        bevelThickness: 0.009,
+        bevelSize: 0.01,
+        bevelSegments: 2
+      });
+      bladeGeo.translate(0, 0, -0.014);
+
+      const bladeMat = new THREE.MeshStandardMaterial({
+        color: isGhost ? 0x93c5fd : 0xe2e8f0,
+        metalness: 0.88,
+        roughness: 0.16,
+        transparent: !!isGhost,
+        opacity: isGhost ? 0.42 : 1
+      });
+      const blade = new THREE.Mesh(bladeGeo, bladeMat);
+      blade.castShadow = !isGhost;
+      grp.add(blade);
+
       grp.rotation.order = "YXZ";
-      grp.rotation.set(0.18, -0.55, 0.08);
+      grp.rotation.set(-0.14, 2.38, -0.06);
       return grp;
     }
 
@@ -1121,9 +1117,10 @@
         this.knifeGroup.position.z += (this.knifeTargetPos.z - this.knifeGroup.position.z) * 0.45;
         this.knifeGroup.position.y += (hoverY - chopDip - this.knifeGroup.position.y) * 0.42;
 
-        const targetYaw = speed > 0.02 ? Math.atan2(-dz, dx) * 0.35 - 0.55 : -0.55;
+        const baseYaw = 2.38;
+        const targetYaw = speed > 0.02 ? baseYaw + Math.max(-0.45, Math.min(0.45, dx * 0.9 - dz * 0.4)) : baseYaw;
         this.knifeGroup.rotation.y += (targetYaw - this.knifeGroup.rotation.y) * 0.25;
-        this.knifeGroup.rotation.z = 0.08 - chopPitch;
+        this.knifeGroup.rotation.z = -0.06 - chopPitch;
         this.knifePrevPos.copy(this.knifeTargetPos);
       }
 
@@ -1150,6 +1147,60 @@
       }
 
       this.renderer.render(this.scene, this.camera);
+    }
+
+    getBladeSegmentWorld() {
+      const yaw = this.knifeGroup ? this.knifeGroup.rotation.y : 2.38;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const kx = this.knifeTargetPos.x;
+      const kz = this.knifeTargetPos.z;
+      return {
+        hx: kx + 0.48 * cosY,
+        hz: kz - 0.48 * sinY,
+        tx: kx + 1.62 * cosY,
+        tz: kz - 1.62 * sinY
+      };
+    }
+
+    findClosestPieceToSegment(hx, hz, tx, tz, items, maxRadius) {
+      let hitItem = null;
+      let hitPieceIdx = -1;
+      let hitPos = null;
+      let bestDist = Infinity;
+      const segDx = tx - hx;
+      const segDz = tz - hz;
+      const segLen2 = segDx * segDx + segDz * segDz || 0.0001;
+
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (it.plating) continue;
+        const entry = this.vegEntries.get(it.id);
+        const cfg = VEG_CONFIG[it.kind] || VEG_CONFIG.tomato;
+        const reach = (maxRadius || cfg.radius) + 0.22;
+
+        const checkPos = (pos, pieceIdx) => {
+          const t = Math.max(0, Math.min(1, ((pos.x - hx) * segDx + (pos.z - hz) * segDz) / segLen2));
+          const cx = hx + t * segDx;
+          const cz = hz + t * segDz;
+          const d = Math.hypot(pos.x - cx, pos.z - cz);
+          if (d <= reach && d < bestDist) {
+            bestDist = d;
+            hitItem = it;
+            hitPieceIdx = pieceIdx;
+            hitPos = pos;
+          }
+        };
+
+        if (entry && entry.pieces && entry.pieces.length) {
+          for (let p = 0; p < entry.pieces.length; p++) {
+            checkPos(entry.pieces[p].mesh.position, p);
+          }
+        } else {
+          checkPos(new THREE.Vector3(it.wx || 0, BOARD_TOP_Y, it.wz || 0), 0);
+        }
+      }
+      return hitItem ? { item: hitItem, pieceIndex: hitPieceIdx, pos: hitPos } : null;
     }
 
     findClosestPieceHit(pt, items, maxRadius) {
@@ -1205,23 +1256,25 @@
         return { action: "drag_veg", item: hitItem };
       }
 
-      // Otherwise grab and move the 3D Chef Knife
+      // Otherwise grab and move the 3D Chef Knife (handle sits right at cursor!)
       this.knifeHeld = true;
       this.knifeTargetPos.set(pt.x, BOARD_TOP_Y + 0.44, pt.z);
       this.knifePrevPos.copy(this.knifeTargetPos);
-      if (hitItem && mode === "cut") {
-        if (!this.isPointOnBoard(hit.pos.x, hit.pos.z)) {
-          return { action: "need_board", item: hitItem };
+      const bladeSeg = this.getBladeSegmentWorld();
+      const bladeHit = mode === "cut" ? this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.45) : null;
+      if (bladeHit) {
+        if (!this.isPointOnBoard(bladeHit.pos.x, bladeHit.pos.z)) {
+          return { action: "need_board", item: bladeHit.item };
         }
         const now = performance.now();
-        if (now - (hitItem.lastCutAt || 0) >= 200) {
+        if (now - (bladeHit.item.lastCutAt || 0) >= 200) {
           this.knifeChopTimer = 12;
-          this.spawnChopParticles(hit.pos.x, BOARD_TOP_Y, hit.pos.z, hitItem.kind);
+          this.spawnChopParticles(bladeHit.pos.x, BOARD_TOP_Y, bladeHit.pos.z, bladeHit.item.kind);
           return {
             action: "cut_hit",
-            item: hitItem,
-            pieceIndex: hit.pieceIndex,
-            cutAngle: this.knifeGroup ? this.knifeGroup.rotation.y : -0.55,
+            item: bladeHit.item,
+            pieceIndex: bladeHit.pieceIndex,
+            cutAngle: this.knifeGroup ? this.knifeGroup.rotation.y : 2.38,
             cutForce: 1.15
           };
         }
@@ -1237,11 +1290,11 @@
       if (this.draggedVegId !== null) {
         const it = items.find((x) => x.id === this.draggedVegId);
         if (it) {
-          it.wx = Math.max(-6.2, Math.min(6.2, pt.x + this.dragVegOffset.x));
-          it.wz = Math.max(-2.6, Math.min(2.6, pt.z + this.dragVegOffset.z));
+          it.wx = Math.max(-4.6, Math.min(5.25, pt.x + this.dragVegOffset.x));
+          it.wz = Math.max(-2.2, Math.min(2.2, pt.z + this.dragVegOffset.z));
           it.wy = BOARD_TOP_Y + 0.65;
-          it.xNorm = Math.max(0.01, Math.min(0.99, it.wx / 10 + 0.5));
-          it.yNorm = Math.max(0.08, Math.min(0.85, (it.wz + 1.95) / 4.2 * 0.44 + 0.24));
+          it.xNorm = Math.max(0.02, Math.min(0.98, it.wx / 10 + 0.5));
+          it.yNorm = Math.max(0.12, Math.min(0.82, (it.wz + 1.95) / 4.2 * 0.44 + 0.24));
           this.dragSamples.push({ x: it.wx, z: it.wz, t: performance.now() });
           if (this.dragSamples.length > 6) this.dragSamples.shift();
           return { action: "dragging_veg", item: it };
@@ -1262,7 +1315,8 @@
 
       if (this.knifeHeld && mode === "cut" && force > 0.045) {
         const now = performance.now();
-        const hit = this.findClosestPieceHit(this.knifeTargetPos, items, 0.48);
+        const bladeSeg = this.getBladeSegmentWorld();
+        const hit = this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.45);
         if (hit && now - (hit.item.lastCutAt || 0) >= 210) {
           if (!this.isPointOnBoard(hit.pos.x, hit.pos.z)) {
             return { action: "need_board", item: hit.item };
@@ -1273,7 +1327,7 @@
             action: "cut_hit",
             item: hit.item,
             pieceIndex: hit.pieceIndex,
-            cutAngle: Math.atan2(-dz, dx) || -0.55,
+            cutAngle: Math.atan2(-dz, dx) || 2.38,
             cutForce: Math.min(2.2, force * 5.2)
           };
         }
@@ -1306,18 +1360,16 @@
             it.wvy = -0.02;
             return { action: "plate_veg", item: it };
           }
-          // 2. Check if manually dragged or flung past left/right edge to pass to friend
-          const farLeft = it.wx < -4.25;
-          const farRight = it.wx > 5.15;
-          if (farLeft || farRight || Math.abs(vx) > 0.22) {
-            let outVx = vx * 0.18;
-            if (Math.abs(outVx) < 0.014) {
-              outVx = it.wx < 0 ? -0.024 : 0.024;
-            }
-            return { action: "toss_veg", item: it, vxNorm: Math.max(-0.04, Math.min(0.04, outVx)), vyNorm: -0.012 };
+          // 2. Check if manually dragged to pass edge or gently tossed sideways to friend's kitchen
+          const farLeft = it.wx < -3.8;
+          const farRight = it.wx > 4.95;
+          if (farLeft || farRight || Math.abs(vx) > 0.28) {
+            const dir = (farLeft || vx < 0) ? -1 : 1;
+            const speed = Math.max(0.014, Math.min(0.02, Math.abs(vx) * 0.08 || 0.016));
+            return { action: "toss_veg", item: it, vxNorm: dir * speed, vyNorm: -0.0085 };
           }
-          // 3. Otherwise drop gently onto cutting board or counter surface
-          it.wvy = -0.02;
+          // 3. Gentle short local toss onto board/counter (don't rocket far away)
+          it.wvy = -0.015;
           return { action: "drop_veg", item: it };
         }
       }
