@@ -4190,7 +4190,10 @@
       if (isMatch) matchedBtn = btn;
     });
     if (matchedBtn && activeToolLabel) {
-      activeToolLabel.textContent = matchedBtn.textContent.trim();
+      const titleEl = matchedBtn.querySelector(".prank-tool-title");
+      activeToolLabel.textContent =
+        matchedBtn.getAttribute("data-prank-title") ||
+        (titleEl ? titleEl.textContent.trim() : matchedBtn.textContent.trim());
     }
     if (matchedBtn && activeToolCat) {
       activeToolCat.textContent = matchedBtn.getAttribute("data-prank-cat") || "Mode";
