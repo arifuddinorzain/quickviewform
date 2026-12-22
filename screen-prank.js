@@ -3249,8 +3249,8 @@
     if (padHint && state.tool === "kitchen") {
       padHint.textContent =
         state.kitchen.mode === "cut"
-          ? "Swipe Knife on board to slice multiple times! Switch to ✋ Drag / Pass to plate or pass"
-          : "Drag cut veggies onto Plate, or drag & fling off screen edge to pass to friend!";
+          ? "Point Knife blade & CLICK to cut! Drag ingredient to edge to toss to friend"
+          : "Drag cut veggies onto Plate, or drag & throw past edge to pass to friend!";
     }
   }
 
@@ -5816,8 +5816,8 @@
           ? "Drag & fling ball toward edge! Move cursor to catch"
           : tool === "kitchen"
           ? (state.kitchen.mode === "cut"
-            ? "Swipe Knife on board to slice multiple times! Switch to ✋ Drag / Pass to plate or pass"
-            : "Drag cut veggies onto Plate, or drag & fling off screen edge to pass to friend!")
+            ? "Point Knife blade & CLICK to cut! Drag ingredient to edge to toss to friend"
+            : "Drag cut veggies onto Plate, or drag & throw past edge to pass to friend!")
           : "Drag/aim on pad & release to shoot arrow across screens";
     }
   }
@@ -5985,18 +5985,6 @@
             if (k.dragSamples.length > 6) k.dragSamples.shift();
             drawKitchenPadPreview();
           }
-        } else if (k.mode === "cut" && state.padLast) {
-          k.knifeTrail.push({ x: pt.x * w, y: pt.y * h, alpha: 1 });
-          if (k.knifeTrail.length > 10) k.knifeTrail.shift();
-          for (let i = k.items.length - 1; i >= 0; i--) {
-            const it = k.items[i];
-            if (it.plating) continue;
-            if (Math.hypot(it.xNorm - pt.x, it.yNorm - pt.y) < 0.085) {
-              chopKitchenItem(it, state.padLast.x * w, state.padLast.y * h, pt.x * w, pt.y * h, w, h);
-            }
-          }
-          state.padLast = pt;
-          drawKitchenPadPreview();
         }
       } else if (state.tool === "scratch" && state.padLast) {
         if (now - state.lastScratchSent < 35) return;
@@ -6407,16 +6395,11 @@
     const now = performance.now();
 
     if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
-      if (k.mouseDown && k.mode === "cut" && k.heldId === null) {
-        k.knifeTrail.push({ x: clientX, y: clientY, alpha: 1 });
-        if (k.knifeTrail.length > 10) k.knifeTrail.shift();
-      }
       const res = kitchen3D.handlePointerMove(clientX, clientY, k.items, k.mode);
-      if (res && res.action === "cut_hit" && res.item) {
-        chopKitchenItem(res.item, k.prevCursorX, k.prevCursorY, clientX, clientY, window.innerWidth, window.innerHeight, res.cutAngle, res.cutForce, res.pieceIndex);
-      } else if (res && res.action === "need_board" && res.item && now - (res.item.lastWarn || 0) > 1100) {
-        res.item.lastWarn = now;
-        addArcheryPopup(clientX, Math.max(48, clientY - 35), "Drag onto Wooden Board first!", "#0284c7");
+      if (res && res.action === "start_drag_veg" && res.item) {
+        k.heldId = res.item.id;
+        k.dragSource = "screen";
+        res.item.held = true;
       }
       startAnimLoop();
       return;
@@ -6431,20 +6414,6 @@
         item.yNorm = ny;
         k.dragSamples.push({ xNorm: nx, yNorm: ny, t: now });
         if (k.dragSamples.length > 6) k.dragSamples.shift();
-      }
-    } else if (k.mouseDown && k.mode === "cut") {
-      k.knifeTrail.push({ x: clientX, y: clientY, alpha: 1 });
-      if (k.knifeTrail.length > 10) k.knifeTrail.shift();
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      for (let i = k.items.length - 1; i >= 0; i--) {
-        const it = k.items[i];
-        if (it.plating) continue;
-        const ix = it.xNorm * w;
-        const iy = it.yNorm * h;
-        if (distToSegment(ix, iy, k.prevCursorX, k.prevCursorY, clientX, clientY) <= 30) {
-          chopKitchenItem(it, k.prevCursorX, k.prevCursorY, clientX, clientY, w, h);
-        }
       }
     }
     startAnimLoop();
@@ -6477,10 +6446,6 @@
             k.heldId = res.item.id;
             k.dragSource = "screen";
             res.item.held = true;
-          } else if (res && res.action === "cut_hit" && res.item) {
-            chopKitchenItem(res.item, e.clientX - 24, e.clientY - 18, e.clientX + 24, e.clientY + 18, w, h, res.cutAngle, res.cutForce, res.pieceIndex);
-          } else if (res && res.action === "need_board" && res.item) {
-            addArcheryPopup(e.clientX, Math.max(48, e.clientY - 35), "Drag onto Wooden Board first!", "#0284c7");
           }
           startAnimLoop();
           return;
@@ -6534,10 +6499,14 @@
     }
     state.kitchen.mouseDown = false;
     if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
-      const res = kitchen3D.handlePointerUp(state.kitchen.items);
+      const res = kitchen3D.handlePointerUp(state.kitchen.items, state.kitchen.mode);
       state.kitchen.heldId = null;
       state.kitchen.dragSource = null;
-      if (res && res.action === "plate_veg" && res.item) {
+      if (res && res.action === "cut_hit" && res.item) {
+        chopKitchenItem(res.item, state.kitchen.cursorX - 24, state.kitchen.cursorY - 18, state.kitchen.cursorX + 24, state.kitchen.cursorY + 18, window.innerWidth, window.innerHeight, res.cutAngle, res.cutForce, res.pieceIndex);
+      } else if (res && res.action === "need_board" && res.item) {
+        addArcheryPopup(state.kitchen.cursorX, Math.max(48, state.kitchen.cursorY - 35), "Drag onto Wooden Board first!", "#0284c7");
+      } else if (res && res.action === "plate_veg" && res.item) {
         const it = res.item;
         if (!it.chopped || (it.cuts || 0) < 1) {
           addArcheryPopup(window.innerWidth * 0.68, window.innerHeight * 0.55, "🔪 Cut on board first!", "#f59e0b");

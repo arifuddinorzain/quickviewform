@@ -326,8 +326,11 @@
       this.slashRibbons = [];
 
       this.draggedVegId = null;
+      this.pendingVegDrag = null;
       this.dragVegOffset = new THREE.Vector3();
       this.dragSamples = [];
+      this.downScreenPos = null;
+      this.didDrag = false;
     }
 
     init() {
@@ -1242,13 +1245,17 @@
 
     handlePointerDown(clientX, clientY, items, mode) {
       if (!this.initialized) return { action: "none" };
+      this.downScreenPos = { x: clientX, y: clientY };
+      this.didDrag = false;
+      this.pendingVegDrag = null;
+
       const pt = this.raycastPlane(clientX, clientY, BOARD_TOP_Y + 0.25);
       if (!pt) return { action: "none" };
 
-      const hit = this.findClosestPieceHit(pt, items, 0.56);
+      const hit = this.findClosestPieceHit(pt, items, 0.52);
       const hitItem = hit ? hit.item : null;
 
-      // Clicking a veggie off the cutting board OR in toss mode grabs & drags the vegetable!
+      // In toss mode or off-board items, grab immediately for dragging
       if (hitItem && (mode === "toss" || !this.isPointOnBoard(hit.pos.x, hit.pos.z))) {
         this.draggedVegId = hitItem.id;
         this.dragVegOffset.set(hitItem.wx - pt.x, 0, hitItem.wz - pt.z);
@@ -1256,36 +1263,46 @@
         return { action: "drag_veg", item: hitItem };
       }
 
-      // Otherwise grab and move the 3D Chef Knife (handle sits right at cursor!)
+      // If pointer starts on an ingredient on the board, promote to drag if user drags (>= 8px)
+      if (hitItem) {
+        this.pendingVegDrag = {
+          id: hitItem.id,
+          offsetX: hitItem.wx - pt.x,
+          offsetZ: hitItem.wz - pt.z
+        };
+      }
+
+      // Move knife handle to cursor; cutting waits until click release (never cuts on drag!)
       this.knifeHeld = true;
       this.knifeTargetPos.set(pt.x, BOARD_TOP_Y + 0.44, pt.z);
       this.knifePrevPos.copy(this.knifeTargetPos);
-      const bladeSeg = this.getBladeSegmentWorld();
-      const bladeHit = mode === "cut" ? this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.45) : null;
-      if (bladeHit) {
-        if (!this.isPointOnBoard(bladeHit.pos.x, bladeHit.pos.z)) {
-          return { action: "need_board", item: bladeHit.item };
-        }
-        const now = performance.now();
-        if (now - (bladeHit.item.lastCutAt || 0) >= 200) {
-          this.knifeChopTimer = 12;
-          this.spawnChopParticles(bladeHit.pos.x, BOARD_TOP_Y, bladeHit.pos.z, bladeHit.item.kind);
-          return {
-            action: "cut_hit",
-            item: bladeHit.item,
-            pieceIndex: bladeHit.pieceIndex,
-            cutAngle: this.knifeGroup ? this.knifeGroup.rotation.y : 2.38,
-            cutForce: 1.15
-          };
-        }
-      }
       return { action: "move_knife" };
     }
 
     handlePointerMove(clientX, clientY, items, mode) {
       if (!this.initialized) return { action: "none" };
+      if (this.downScreenPos && !this.didDrag) {
+        if (Math.hypot(clientX - this.downScreenPos.x, clientY - this.downScreenPos.y) >= 8) {
+          this.didDrag = true;
+        }
+      }
+
       const pt = this.raycastPlane(clientX, clientY, BOARD_TOP_Y + 0.25);
       if (!pt) return { action: "none" };
+
+      // Promote pending vegetable press into active drag once pointer moves >= 8px
+      if (this.didDrag && this.pendingVegDrag && this.draggedVegId === null) {
+        const pItem = items.find((x) => x.id === this.pendingVegDrag.id);
+        if (pItem && !pItem.plating) {
+          this.draggedVegId = pItem.id;
+          this.dragVegOffset.set(this.pendingVegDrag.offsetX, 0, this.pendingVegDrag.offsetZ);
+          this.dragSamples = [{ x: pItem.wx, z: pItem.wz, t: performance.now() }];
+          this.knifeHeld = false;
+          this.pendingVegDrag = null;
+          return { action: "start_drag_veg", item: pItem };
+        }
+        this.pendingVegDrag = null;
+      }
 
       if (this.draggedVegId !== null) {
         const it = items.find((x) => x.id === this.draggedVegId);
@@ -1301,23 +1318,62 @@
         }
       }
 
-      const prevX = this.knifeTargetPos.x;
-      const prevZ = this.knifeTargetPos.z;
+      // Move knife smoothly without cutting while dragging!
       this.knifeTargetPos.set(
         Math.max(-5.2, Math.min(5.2, pt.x)),
         BOARD_TOP_Y + 0.44,
         Math.max(-2.4, Math.min(2.5, pt.z))
       );
+      return { action: "hover" };
+    }
 
-      const dx = this.knifeTargetPos.x - prevX;
-      const dz = this.knifeTargetPos.z - prevZ;
-      const force = Math.hypot(dx, dz);
+    handlePointerUp(items, mode) {
+      const wasClick = !this.didDrag;
+      this.knifeHeld = false;
+      this.pendingVegDrag = null;
+      this.downScreenPos = null;
+      this.didDrag = false;
 
-      if (this.knifeHeld && mode === "cut" && force > 0.045) {
+      if (this.draggedVegId !== null) {
+        const it = items.find((x) => x.id === this.draggedVegId);
+        const samples = this.dragSamples.slice();
+        this.draggedVegId = null;
+        this.dragSamples = [];
+        if (it) {
+          it.held = false;
+          let vx = 0;
+          if (samples.length >= 2) {
+            const last = samples[samples.length - 1];
+            const first = samples[0];
+            const dt = Math.max(16, last.t - first.t);
+            const frames = dt / 16.67;
+            vx = (last.x - first.x) / frames;
+          }
+          // 1. Dropped onto 3D Porcelain Serving Plate
+          const distToPlate = Math.hypot(it.wx - PLATE_POS.x, it.wz - PLATE_POS.z);
+          if (distToPlate <= 1.25) {
+            it.wvy = -0.02;
+            return { action: "plate_veg", item: it };
+          }
+          // 2. Dragged & thrown toward left/right side to pass to other screen
+          const farLeft = it.wx < -3.75;
+          const farRight = it.wx > 4.9;
+          if (farLeft || farRight || (Math.abs(vx) > 0.16 && Math.abs(it.wx) > 2.2)) {
+            const dir = (farLeft || vx < 0) ? -1 : 1;
+            const speed = Math.max(0.014, Math.min(0.02, Math.abs(vx) * 0.08 || 0.016));
+            return { action: "toss_veg", item: it, vxNorm: dir * speed, vyNorm: -0.0085 };
+          }
+          it.wvy = -0.015;
+          return { action: "drop_veg", item: it };
+        }
+      }
+
+      // Click-to-cut ONLY when clicking (not dragging) and knife blade touches ingredient!
+      if (wasClick && (mode || this.knifeMode) === "cut") {
         const now = performance.now();
         const bladeSeg = this.getBladeSegmentWorld();
-        const hit = this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.45);
-        if (hit && now - (hit.item.lastCutAt || 0) >= 210) {
+        const hit = this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.48);
+        if (hit && now - (hit.item.lastCutAt || 0) >= 200) {
           if (!this.isPointOnBoard(hit.pos.x, hit.pos.z)) {
             return { action: "need_board", item: hit.item };
           }
@@ -1327,50 +1383,9 @@
             action: "cut_hit",
             item: hit.item,
             pieceIndex: hit.pieceIndex,
-            cutAngle: Math.atan2(-dz, dx) || 2.38,
-            cutForce: Math.min(2.2, force * 5.2)
+            cutAngle: this.knifeGroup ? this.knifeGroup.rotation.y : 2.38,
+            cutForce: 1.15
           };
-        }
-      }
-      return { action: "hover" };
-    }
-
-    handlePointerUp(items) {
-      this.knifeHeld = false;
-      if (this.draggedVegId !== null) {
-        const it = items.find((x) => x.id === this.draggedVegId);
-        const samples = this.dragSamples.slice();
-        this.draggedVegId = null;
-        this.dragSamples = [];
-        if (it) {
-          it.held = false;
-          let vx = 0;
-          let vz = 0;
-          if (samples.length >= 2) {
-            const last = samples[samples.length - 1];
-            const first = samples[0];
-            const dt = Math.max(16, last.t - first.t);
-            const frames = dt / 16.67;
-            vx = (last.x - first.x) / frames;
-            vz = (last.z - first.z) / frames;
-          }
-          // 1. Check if manually dropped onto the 3D Porcelain Serving Plate
-          const distToPlate = Math.hypot(it.wx - PLATE_POS.x, it.wz - PLATE_POS.z);
-          if (distToPlate <= 1.25) {
-            it.wvy = -0.02;
-            return { action: "plate_veg", item: it };
-          }
-          // 2. Check if manually dragged to pass edge or gently tossed sideways to friend's kitchen
-          const farLeft = it.wx < -3.8;
-          const farRight = it.wx > 4.95;
-          if (farLeft || farRight || Math.abs(vx) > 0.28) {
-            const dir = (farLeft || vx < 0) ? -1 : 1;
-            const speed = Math.max(0.014, Math.min(0.02, Math.abs(vx) * 0.08 || 0.016));
-            return { action: "toss_veg", item: it, vxNorm: dir * speed, vyNorm: -0.0085 };
-          }
-          // 3. Gentle short local toss onto board/counter (don't rocket far away)
-          it.wvy = -0.015;
-          return { action: "drop_veg", item: it };
         }
       }
       return { action: "none" };
