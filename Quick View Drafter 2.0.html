@@ -2516,6 +2516,144 @@ body.prank-shake {
     background: #f1f5f9;
 }
 
+.prank-lobby-btn {
+    position: relative;
+}
+
+.prank-lobby-btn.active {
+    background: #172033;
+    border-color: #172033;
+    color: #ffffff;
+}
+
+.prank-lobby-count {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #10b981;
+    color: #ffffff;
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 15px;
+    text-align: center;
+    box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+.prank-lobby-count[hidden] {
+    display: none;
+}
+
+.prank-lobby-panel {
+    margin-bottom: 8px;
+    padding: 7px 8px;
+    border-radius: 11px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+
+.prank-lobby-panel[hidden] {
+    display: none;
+}
+
+.prank-lobby-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 800;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 6px;
+}
+
+.prank-lobby-refresh {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 1px 5px;
+    border-radius: 6px;
+}
+
+.prank-lobby-refresh:hover {
+    background: #e2e8f0;
+    color: #172033;
+}
+
+.prank-lobby-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 118px;
+    overflow-y: auto;
+}
+
+.prank-lobby-empty {
+    font-size: 11px;
+    color: #64748b;
+    padding: 4px 2px;
+    text-align: center;
+}
+
+.prank-lobby-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 9px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.prank-lobby-item:hover {
+    border-color: #172033;
+    background: #eef2ff;
+}
+
+.prank-lobby-item.is-linked {
+    border-color: rgba(16, 185, 129, 0.5);
+    background: rgba(236, 253, 245, 0.9);
+}
+
+.prank-lobby-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.prank-lobby-id {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    color: #172033;
+}
+
+.prank-lobby-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.prank-lobby-item.is-linked .prank-lobby-tag {
+    background: #10b981;
+    color: #ffffff;
+}
+
 .prank-connect-btn {
     border: none;
     background: #172033;
@@ -2952,9 +3090,21 @@ body.prank-shake {
             spellcheck="false"
             autocomplete="off"
         >
+        <button type="button" class="prank-icon-btn prank-lobby-btn" id="prankLobbyBtn" title="Show open IDs">
+            <span>👥</span>
+            <span class="prank-lobby-count" id="prankLobbyCount" hidden>0</span>
+        </button>
         <button type="button" class="prank-icon-btn" id="prankRandomBtn" title="New My ID">🎲</button>
         <button type="button" class="prank-icon-btn" id="prankCopyBtn" title="Copy My Link">🔗</button>
         <button type="button" class="prank-connect-btn" id="prankConnectBtn">Link</button>
+    </div>
+
+    <div class="prank-lobby-panel" id="prankLobbyPanel" hidden>
+        <div class="prank-lobby-head">
+            <span>Open IDs Online</span>
+            <button type="button" class="prank-lobby-refresh" id="prankLobbyRefreshBtn" title="Refresh open IDs">↻</button>
+        </div>
+        <div class="prank-lobby-list" id="prankLobbyList"></div>
     </div>
 
     <div id="prankControllerSection">

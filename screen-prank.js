@@ -29,6 +29,11 @@
   const randomBtn = document.getElementById("prankRandomBtn");
   const copyBtn = document.getElementById("prankCopyBtn");
   const connectBtn = document.getElementById("prankConnectBtn");
+  const lobbyBtn = document.getElementById("prankLobbyBtn");
+  const lobbyCountEl = document.getElementById("prankLobbyCount");
+  const lobbyPanel = document.getElementById("prankLobbyPanel");
+  const lobbyList = document.getElementById("prankLobbyList");
+  const lobbyRefreshBtn = document.getElementById("prankLobbyRefreshBtn");
   const toolButtons = Array.from(document.querySelectorAll("[data-prank-tool]"));
   const colorRow = document.getElementById("prankColorRow");
   const colorDots = Array.from(document.querySelectorAll("[data-paint-color]"));
@@ -73,8 +78,11 @@
     mqttClient: null,
     homeBc: null,
     targetBc: null,
+    lobbyBc: null,
     peers: new Map(),
+    onlineUsers: new Map(),
     knownHomeCodes: new Set(),
+    lastLobbyReply: 0,
     heartbeatTimer: null,
     presenceTimer: null,
     fallbackTimer: null,
@@ -2156,8 +2164,83 @@
   }
 
   // WebSocket (MQTT over WSS) + BroadcastChannel bidirectional pairing
+  const LOBBY_TOPIC = "qvf/screen-prank/v1/_lobby";
+
   function topicFor(code) {
     return `qvf/screen-prank/v1/${code}`;
+  }
+
+  function renderLobbyList() {
+    const entries = [];
+    state.onlineUsers.forEach((info) => {
+      if (info.homeCode && info.homeCode !== state.homeCode) {
+        entries.push(info);
+      }
+    });
+    entries.sort((a, b) => a.homeCode.localeCompare(b.homeCode));
+
+    if (lobbyCountEl) {
+      lobbyCountEl.textContent = String(entries.length);
+      lobbyCountEl.hidden = entries.length === 0;
+    }
+
+    if (!lobbyList) return;
+    lobbyList.innerHTML = "";
+
+    if (entries.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "prank-lobby-empty";
+      empty.textContent = "No other open IDs found yet — open another tab or share 🔗";
+      lobbyList.appendChild(empty);
+      return;
+    }
+
+    entries.forEach((user) => {
+      const isLinked = state.targetCode === user.homeCode;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "prank-lobby-item" + (isLinked ? " is-linked" : "");
+
+      const left = document.createElement("span");
+      left.className = "prank-lobby-item-left";
+      const dot = document.createElement("span");
+      dot.className = "prank-dot live";
+      const idSpan = document.createElement("span");
+      idSpan.className = "prank-lobby-id";
+      idSpan.textContent = user.homeCode;
+      left.appendChild(dot);
+      left.appendChild(idSpan);
+
+      const tag = document.createElement("span");
+      tag.className = "prank-lobby-tag";
+      tag.textContent = isLinked ? "Connected" : user.targetCode ? "Busy • Connect" : "Open • Connect";
+
+      btn.appendChild(left);
+      btn.appendChild(tag);
+      btn.addEventListener("click", () => {
+        setTargetCode(user.homeCode);
+        if (lobbyPanel) lobbyPanel.hidden = true;
+        if (lobbyBtn) lobbyBtn.classList.remove("active");
+      });
+      lobbyList.appendChild(btn);
+    });
+  }
+
+  function publishLobby(payload) {
+    if (!state.homeCode) return;
+    const msg = Object.assign({}, payload, {
+      id: clientId,
+      from: state.homeCode,
+      target: state.targetCode || "",
+      mid: clientId + "_l_" + Math.random().toString(36).slice(2, 9)
+    });
+    const serialized = JSON.stringify(msg);
+    if (state.lobbyBc) {
+      try { state.lobbyBc.postMessage(serialized); } catch (_) {}
+    }
+    if (state.mqttClient && state.connected) {
+      try { state.mqttClient.publish(LOBBY_TOPIC, serialized, { qos: 0 }); } catch (_) {}
+    }
   }
 
   function updateStatusUI() {
@@ -2252,9 +2335,11 @@
       if (state.tool === "archery") drawArcheryPadPreview();
     }
     updateStatusUI();
+    renderLobbyList();
 
     if (opts.notify !== false && state.connected) {
       publishMessage({ t: "hello" }, next);
+      publishLobby({ t: "lobby_ping" });
       if (state.archery.active) syncArcherState();
     }
     return true;
@@ -2276,6 +2361,8 @@
       state.targetBc = null;
     }
     updateStatusUI();
+    renderLobbyList();
+    if (state.connected) publishLobby({ t: "lobby_ping" });
   }
 
   function handleIncoming(raw) {
@@ -2298,6 +2385,45 @@
     const peerHome = normalizeRoomCode(msg.from);
     if (peerHome.length === 4 && peerHome !== state.homeCode) {
       state.knownHomeCodes.add(peerHome);
+    }
+
+    if (msg.t === "lobby_ping") {
+      if (peerHome.length === 4 && peerHome !== state.homeCode) {
+        state.onlineUsers.set(peerHome, {
+          id: msg.id,
+          homeCode: peerHome,
+          targetCode: normalizeRoomCode(msg.target),
+          ts: Date.now()
+        });
+        renderLobbyList();
+      }
+      return;
+    }
+
+    if (msg.t === "lobby_query") {
+      if (peerHome.length === 4 && peerHome !== state.homeCode) {
+        state.onlineUsers.set(peerHome, {
+          id: msg.id,
+          homeCode: peerHome,
+          targetCode: normalizeRoomCode(msg.target),
+          ts: Date.now()
+        });
+        renderLobbyList();
+      }
+      const now = Date.now();
+      if (now - state.lastLobbyReply > 1200) {
+        state.lastLobbyReply = now;
+        publishLobby({ t: "lobby_ping" });
+      }
+      return;
+    }
+
+    if (msg.t === "lobby_bye") {
+      if (peerHome.length === 4) {
+        state.onlineUsers.delete(peerHome);
+        renderLobbyList();
+      }
+      return;
     }
 
     if (msg.t === "hello") {
@@ -2397,8 +2523,9 @@
   }
 
   function disconnectSocket() {
-    if (state.connected && state.targetCode) {
-      publishMessage({ t: "bye" }, state.targetCode);
+    if (state.connected) {
+      publishLobby({ t: "lobby_bye" });
+      if (state.targetCode) publishMessage({ t: "bye" }, state.targetCode);
     }
     clearInterval(state.heartbeatTimer);
     clearInterval(state.presenceTimer);
@@ -2419,9 +2546,15 @@
       try { state.targetBc.close(); } catch (_) {}
       state.targetBc = null;
     }
+    if (state.lobbyBc) {
+      try { state.lobbyBc.close(); } catch (_) {}
+      state.lobbyBc = null;
+    }
     state.connected = false;
     state.connecting = false;
     state.peers.clear();
+    state.onlineUsers.clear();
+    renderLobbyList();
     updateStatusUI();
   }
 
@@ -2458,11 +2591,15 @@
       state.connecting = false;
       state.connected = true;
       subscribeCode(state.homeCode);
+      try { state.mqttClient.subscribe(LOBBY_TOPIC, { qos: 0 }); } catch (_) {}
       if (state.targetCode) {
         subscribeCode(state.targetCode);
         publishMessage({ t: "hello" }, state.targetCode);
       }
+      publishLobby({ t: "lobby_query" });
+      publishLobby({ t: "lobby_ping" });
       updateStatusUI();
+      renderLobbyList();
     });
 
     client.on("message", (_t, payload) => {
@@ -2492,6 +2629,11 @@
       state.homeBc.onmessage = (ev) => handleIncoming(ev.data);
     } catch (_) {}
 
+    try {
+      state.lobbyBc = new BroadcastChannel("qvf-screen-prank-_lobby");
+      state.lobbyBc.onmessage = (ev) => handleIncoming(ev.data);
+    } catch (_) {}
+
     if (state.targetCode && state.targetCode !== code) {
       try {
         state.targetBc = new BroadcastChannel(`qvf-screen-prank-${state.targetCode}`);
@@ -2500,8 +2642,11 @@
     }
 
     state.heartbeatTimer = setInterval(() => {
-      if (state.connected && state.targetCode) {
-        publishMessage({ t: "hello" }, state.targetCode);
+      if (state.connected) {
+        publishLobby({ t: "lobby_ping" });
+        if (state.targetCode) {
+          publishMessage({ t: "hello" }, state.targetCode);
+        }
       }
     }, 7000);
 
@@ -2514,10 +2659,20 @@
           changed = true;
         }
       });
+      let lobbyChanged = false;
+      state.onlineUsers.forEach((info, codeKey) => {
+        if (info.ts < cutoff) {
+          state.onlineUsers.delete(codeKey);
+          lobbyChanged = true;
+        }
+      });
       if (changed) updateStatusUI();
+      if (lobbyChanged) renderLobbyList();
     }, 5000);
 
     connectMqttBroker(0);
+    publishLobby({ t: "lobby_query" });
+    publishLobby({ t: "lobby_ping" });
   }
 
   function setTool(tool) {
@@ -2700,8 +2855,29 @@
     panel.hidden = !opening;
     if (opening) {
       setTimeout(resizePad, 0);
+      if (state.connected) publishLobby({ t: "lobby_query" });
+      renderLobbyList();
     }
   });
+
+  if (lobbyBtn && lobbyPanel) {
+    lobbyBtn.addEventListener("click", () => {
+      const opening = lobbyPanel.hidden;
+      lobbyPanel.hidden = !opening;
+      lobbyBtn.classList.toggle("active", opening);
+      if (opening) {
+        publishLobby({ t: "lobby_query" });
+        renderLobbyList();
+      }
+    });
+  }
+
+  if (lobbyRefreshBtn) {
+    lobbyRefreshBtn.addEventListener("click", () => {
+      publishLobby({ t: "lobby_query" });
+      renderLobbyList();
+    });
+  }
 
   closeBtn.addEventListener("click", () => {
     panel.hidden = true;
@@ -2931,8 +3107,9 @@
   }
 
   window.addEventListener("beforeunload", () => {
-    if (state.connected && state.targetCode) {
-      publishMessage({ t: "bye" }, state.targetCode);
+    if (state.connected) {
+      publishLobby({ t: "lobby_bye" });
+      if (state.targetCode) publishMessage({ t: "bye" }, state.targetCode);
     }
   });
 
