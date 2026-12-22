@@ -3013,6 +3013,7 @@
   }
 
   function setKitchen3DActive(flag) {
+    document.body.classList.toggle("prank-kitchen-active", !!flag);
     const engine = flag ? ensureKitchen3D() : kitchen3D;
     if (engine) engine.setActive(!!flag);
   }
@@ -6639,8 +6640,18 @@
     updateKitchenCursor(e.clientX, e.clientY);
   });
 
+  // Block accidental clicks/drags on underlying upload buttons, file inputs, or tabs while Chaotic Kitchen is active
+  ["click", "dblclick", "dragstart", "drop", "dragover"].forEach((evType) => {
+    window.addEventListener(evType, (e) => {
+      if (!state.kitchen.active) return;
+      if (e.target && (e.target.closest("#prankPanel") || e.target.closest("#prankTriggerBtn"))) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, { capture: true });
+  });
+
   window.addEventListener("pointerdown", (e) => {
-    if (e.target && e.target.closest("#prankPanel")) return;
+    if (e.target && (e.target.closest("#prankPanel") || e.target.closest("#prankTriggerBtn"))) return;
 
     if (state.kitchen.active) {
       const k = state.kitchen;

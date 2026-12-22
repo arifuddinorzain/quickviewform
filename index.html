@@ -2379,6 +2379,24 @@ body {
     display: none;
 }
 
+body.prank-kitchen-active {
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+body.prank-kitchen-active .upload-box,
+body.prank-kitchen-active .pdf-upload-box,
+body.prank-kitchen-active .upload-button,
+body.prank-kitchen-active input[type="file"]:not(#prankStickerFile),
+body.prank-kitchen-active .tabs-nav,
+body.prank-kitchen-active .tab-btn,
+body.prank-kitchen-active .card,
+body.prank-kitchen-active .main-card,
+body.prank-kitchen-active .container > *:not(.header),
+body.prank-kitchen-active .header-left {
+    pointer-events: none !important;
+}
+
 #prankOverlayCanvas {
     position: fixed;
     inset: 0;
@@ -9736,7 +9754,7 @@ convertUnit();
 
 <script src="./webgl-fluid.js?v=20261222h"></script>
 <script src="./kitchen-3d.js?v=20261222o"></script>
-<script src="./screen-prank.js?v=20261222ab"></script>
+<script src="./screen-prank.js?v=20261222ac"></script>
 
 <script>
 (function () {
