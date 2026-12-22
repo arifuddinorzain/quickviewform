@@ -15,6 +15,7 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 
 <style>
 
@@ -2365,6 +2366,19 @@ body {
     50% { opacity: 0.35; }
 }
 
+#prankKitchen3DCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 99989;
+    pointer-events: none;
+}
+
+#prankKitchen3DCanvas[hidden] {
+    display: none;
+}
+
 #prankOverlayCanvas {
     position: fixed;
     inset: 0;
@@ -2877,6 +2891,10 @@ body.prank-shake {
     background: linear-gradient(135deg, #eff6ff 0%, #ffe4e6 100%);
     border-color: #bfdbfe;
 }
+.prank-tool-btn[data-prank-tool="kitchen"] {
+    background: linear-gradient(135deg, #fffbeb 0%, #dcfce7 55%, #fee2e2 100%);
+    border-color: #fed7aa;
+}
 
 .prank-tool-btn.active {
     background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
@@ -3325,6 +3343,7 @@ body.prank-shake {
 <body>
 
 <canvas id="fluid-bg" aria-hidden="true"></canvas>
+<canvas id="prankKitchen3DCanvas" aria-hidden="true" hidden></canvas>
 <canvas id="prankOverlayCanvas" aria-hidden="true"></canvas>
 
 <div id="prankResultOverlay" hidden aria-live="polite">
@@ -3479,6 +3498,17 @@ body.prank-shake {
                                 <circle cx="21" cy="21" r="4.5" fill="#ffffff" stroke="#ef4444" stroke-width="1.4"/>
                             </svg>
                         </button>
+                        <button type="button" class="prank-tool-btn" data-prank-tool="kitchen" data-prank-cat="Game" data-prank-title="🍳 Kitchen">
+                            <span class="prank-tool-title">🍳 Kitchen</span>
+                            <span class="prank-tool-desc">Chop &amp; toss veggies</span>
+                            <svg class="prank-tool-art" viewBox="0 0 56 56" aria-hidden="true">
+                                <ellipse cx="35" cy="40" rx="14" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+                                <circle cx="31" cy="37" r="5" fill="#ef4444"/>
+                                <circle cx="39" cy="38" r="4.5" fill="#22c55e"/>
+                                <path d="M18 16 L36 30 L32 34 L15 20 Z" fill="#e2e8f0" stroke="#475569" stroke-width="1.1"/>
+                                <path d="M12 12 L19 17 L16 21 L9 16 Z" fill="#78350f"/>
+                            </svg>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -3504,6 +3534,18 @@ body.prank-shake {
             </div>
             <div class="prank-archery-controls">
                 <button type="button" class="prank-archery-btn" id="prankNewBallBtn" title="Spawn ball">⚾ New</button>
+            </div>
+        </div>
+
+        <div class="prank-archery-bar" id="prankKitchenBar" hidden>
+            <div class="prank-archery-stats">
+                <span class="prank-archery-hp" id="prankKitchenOrderBadge">🥗 0/3</span>
+                <span id="prankKitchenServedBadge">Served 0</span>
+            </div>
+            <div class="prank-archery-controls">
+                <button type="button" class="prank-archery-btn active" id="prankKitchenCutBtn" title="Knife cut mode" style="background:#172033;color:#fff;border-color:#172033;">🔪 Cut</button>
+                <button type="button" class="prank-archery-btn" id="prankKitchenTossBtn" title="Drag to plate or pass to friend">✋ Drag / Pass</button>
+                <button type="button" class="prank-archery-btn" id="prankKitchenResetBtn" title="Drop fresh wave">🍳</button>
             </div>
         </div>
 
@@ -9693,7 +9735,8 @@ convertUnit();
 </script>
 
 <script src="./webgl-fluid.js?v=20261222h"></script>
-<script src="./screen-prank.js?v=20261222l"></script>
+<script src="./kitchen-3d.js?v=20261222d"></script>
+<script src="./screen-prank.js?v=20261222s"></script>
 
 <script>
 (function () {

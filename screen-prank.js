@@ -62,6 +62,13 @@
   const catchStreakBadge = document.getElementById("prankCatchStreakBadge");
   const catchDropBadge = document.getElementById("prankCatchDropBadge");
   const newBallBtn = document.getElementById("prankNewBallBtn");
+  const kitchenBar = document.getElementById("prankKitchenBar");
+  const kitchen3dCanvas = document.getElementById("prankKitchen3DCanvas");
+  const kitchenOrderBadge = document.getElementById("prankKitchenOrderBadge");
+  const kitchenServedBadge = document.getElementById("prankKitchenServedBadge");
+  const kitchenCutBtn = document.getElementById("prankKitchenCutBtn");
+  const kitchenTossBtn = document.getElementById("prankKitchenTossBtn");
+  const kitchenResetBtn = document.getElementById("prankKitchenResetBtn");
   const stickerBar = document.getElementById("prankStickerBar");
   const stickerThumb = document.getElementById("prankStickerThumb");
   const stickerNameEl = document.getElementById("prankStickerName");
@@ -167,6 +174,32 @@
       name: "Good Job!",
       chops: [],
       imgCache: new Map()
+    },
+    kitchen: {
+      active: false,
+      mode: "cut",
+      served: 0,
+      passed: 0,
+      order: null,
+      friendOrder: null,
+      items: [],
+      heldId: null,
+      dragSource: null,
+      dragSamples: [],
+      cursorX: -200,
+      cursorY: -200,
+      prevCursorX: -200,
+      prevCursorY: -200,
+      cursorActive: false,
+      mouseDown: false,
+      knifeAngle: -0.65,
+      knifeTrail: [],
+      slashLines: [],
+      friendCursor: { active: false, xNorm: 0.5, yNorm: 0.5, mode: "cut", lastSeen: 0 },
+      lastCursorSent: 0,
+      lastSpawnTime: 0,
+      nextItemId: 1,
+      serveBanner: null
     }
   };
 
@@ -467,6 +500,48 @@
           osc.connect(g).connect(ctx.destination);
           osc.start(now + idx * 0.04);
           osc.stop(now + idx * 0.04 + 0.13);
+        });
+      } else if (type === "cut") {
+        // Sharp knife slice + crisp veggie crunch
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(760, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.07);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+
+        const bufSize = Math.floor(ctx.sampleRate * 0.055);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.018));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.value = 2600;
+        bp.Q.value = 1.6;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.16, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+        noise.connect(bp).connect(ng).connect(ctx.destination);
+        noise.start(now);
+      } else if (type === "serve") {
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.055);
+          g.gain.setValueAtTime(0.15, now + idx * 0.055);
+          g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.28);
+          osc.connect(g).connect(ctx.destination);
+          osc.start(now + idx * 0.055);
+          osc.stop(now + idx * 0.055 + 0.3);
         });
       } else if (type === "miss") {
         const osc = ctx.createOscillator();
@@ -2210,6 +2285,7 @@
   }
 
   // =========================================================
+
   // CROSS-SCREEN BALL CATCHER MINI-GAME
   // =========================================================
   const CATCHER_GRAVITY = 0.00052;
@@ -2924,6 +3000,1359 @@
   }
 
   // =========================================================
+  // CHAOTIC KITCHEN MINI-GAME (3D Models, Knife Physics, Cut Pieces & Toss Across Screens)
+  // =========================================================
+  let kitchen3D = null;
+  function ensureKitchen3D() {
+    if (kitchen3D && kitchen3D.initialized) return kitchen3D;
+    if (kitchen3dCanvas && typeof window.QVFKitchen3D === "function" && typeof THREE !== "undefined") {
+      kitchen3D = new window.QVFKitchen3D(kitchen3dCanvas);
+      if (!kitchen3D.init()) {
+        kitchen3D = null;
+      }
+    }
+    return kitchen3D;
+  }
+
+  function setKitchen3DActive(flag) {
+    const engine = flag ? ensureKitchen3D() : kitchen3D;
+    if (engine) engine.setActive(!!flag);
+  }
+
+  window.addEventListener("resize", () => {
+    if (kitchen3D && kitchen3D.active) kitchen3D.resize();
+  });
+
+  const KITCHEN_GRAVITY = 0.00018;
+  const KITCHEN_ING_INFO = {
+    cucumber: { name: "Cucumber", emoji: "🥒", color: "#16a34a", accent: "#bbf7d0" },
+    tomato: { name: "Tomato", emoji: "🍅", color: "#ef4444", accent: "#fca5a5" },
+    carrot: { name: "Carrot", emoji: "🥕", color: "#f97316", accent: "#fed7aa" },
+    lettuce: { name: "Lettuce", emoji: "🥬", color: "#22c55e", accent: "#bbf7d0" },
+    onion: { name: "Onion", emoji: "🧅", color: "#a855f7", accent: "#e9d5ff" },
+    cheese: { name: "Cheese", emoji: "🧀", color: "#facc15", accent: "#fef08a" },
+    mushroom: { name: "Mushroom", emoji: "🍄", color: "#b45309", accent: "#fde68a" },
+    pepper: { name: "Pepper", emoji: "🫑", color: "#10b981", accent: "#a7f3d0" }
+  };
+  const KITCHEN_ING_KEYS = Object.keys(KITCHEN_ING_INFO);
+  const KITCHEN_RECIPES = [
+    { name: "Garden Salad", icon: "🥗", reqs: ["cucumber", "tomato", "lettuce"] },
+    { name: "Crunchy Roll", icon: "🥙", reqs: ["cucumber", "carrot", "cheese"] },
+    { name: "Classic Burger", icon: "🍔", reqs: ["tomato", "onion", "cheese"] },
+    { name: "Veggie Pizza", icon: "🍕", reqs: ["tomato", "mushroom", "pepper"] },
+    { name: "Hot Soup", icon: "🍲", reqs: ["carrot", "onion", "mushroom"] },
+    { name: "Cheese Melt", icon: "🥪", reqs: ["cheese", "tomato"] },
+    { name: "Cucumber Salad", icon: "🥒", reqs: ["cucumber", "onion"] }
+  ];
+
+  function updateKitchenUI() {
+    const k = state.kitchen;
+    if (kitchenOrderBadge) {
+      if (k.order) {
+        const doneCount = k.order.done.filter(Boolean).length;
+        kitchenOrderBadge.textContent = `${k.order.icon} ${doneCount}/${k.order.reqs.length}`;
+      } else {
+        kitchenOrderBadge.textContent = "🍳 0/3";
+      }
+    }
+    if (kitchenServedBadge) {
+      kitchenServedBadge.textContent = `Served ${k.served}`;
+    }
+    if (kitchenCutBtn) {
+      const cutActive = k.mode === "cut";
+      kitchenCutBtn.style.background = cutActive ? "#172033" : "#ffffff";
+      kitchenCutBtn.style.color = cutActive ? "#ffffff" : "#334155";
+      kitchenCutBtn.style.borderColor = cutActive ? "#172033" : "#e2e8f0";
+    }
+    if (kitchenTossBtn) {
+      const tossActive = k.mode === "toss";
+      kitchenTossBtn.style.background = tossActive ? "#ea580c" : "#ffffff";
+      kitchenTossBtn.style.color = tossActive ? "#ffffff" : "#334155";
+      kitchenTossBtn.style.borderColor = tossActive ? "#ea580c" : "#e2e8f0";
+    }
+  }
+
+  function syncKitchenOrder() {
+    const k = state.kitchen;
+    if (!k.order || !state.connected || state.targetCode.length !== 4) return;
+    const needed = k.order.reqs.filter((req, i) => !k.order.done[i]);
+    const onMyScreen = k.items.filter((it) => !it.plating).map((it) => it.kind);
+    const missingFromFriend = needed.filter((req) => {
+      const idx = onMyScreen.indexOf(req);
+      if (idx !== -1) {
+        onMyScreen.splice(idx, 1);
+        return false;
+      }
+      return true;
+    });
+    publishMessage({
+      t: "kitchen_order",
+      name: k.order.name,
+      icon: k.order.icon,
+      needed,
+      missingFromFriend,
+      total: k.order.reqs.length,
+      doneCount: k.order.done.filter(Boolean).length,
+      served: k.served
+    }, state.targetCode);
+  }
+
+  function pickNextKitchenOrder() {
+    const k = state.kitchen;
+    const prevName = k.order ? k.order.name : "";
+    const choices = KITCHEN_RECIPES.filter((r) => r.name !== prevName);
+    const chosen = choices[Math.floor(Math.random() * choices.length)] || KITCHEN_RECIPES[0];
+    k.order = {
+      name: chosen.name,
+      icon: chosen.icon,
+      reqs: chosen.reqs.slice(),
+      done: chosen.reqs.map(() => false)
+    };
+    spawnKitchenBatchForOrder(true);
+    updateKitchenUI();
+    syncKitchenOrder();
+  }
+
+  function getMissingKitchenReqs(orderObj) {
+    if (!orderObj) return [];
+    const list = [];
+    for (let i = 0; i < orderObj.reqs.length; i++) {
+      if (!orderObj.done[i]) list.push(orderObj.reqs[i]);
+    }
+    return list;
+  }
+
+  function isIngredientNeededForMe(kind) {
+    const ord = state.kitchen.order;
+    if (!ord) return false;
+    for (let i = 0; i < ord.reqs.length; i++) {
+      if (!ord.done[i] && ord.reqs[i] === kind) return true;
+    }
+    return false;
+  }
+
+  function doesFriendNeedIngredient(kind) {
+    const fo = state.kitchen.friendOrder;
+    if (!fo) return false;
+    if (Array.isArray(fo.missingFromFriend) && fo.missingFromFriend.indexOf(kind) !== -1) return true;
+    return !!(Array.isArray(fo.needed) && fo.needed.indexOf(kind) !== -1);
+  }
+
+  function spawnKitchenBatchForOrder(clearPrevious) {
+    const k = state.kitchen;
+    if (!k.order) return;
+    if (clearPrevious) {
+      k.items = k.items.filter((it) => it.plating);
+    }
+
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+    const missing = getMissingKitchenReqs(k.order);
+    const batchKinds = [];
+
+    if (isPaired) {
+      // Paired: keep 1 or 2 of my needed items & put 2+ other/friend items so both screens trade!
+      const keepCount = Math.max(1, missing.length - 1);
+      for (let i = 0; i < keepCount && i < missing.length; i++) {
+        batchKinds.push(missing[i]);
+      }
+      const friendWant = k.friendOrder && Array.isArray(k.friendOrder.missingFromFriend) && k.friendOrder.missingFromFriend.length
+        ? k.friendOrder.missingFromFriend
+        : (k.friendOrder && Array.isArray(k.friendOrder.needed) ? k.friendOrder.needed : []);
+      const passForFriend = friendWant.filter((g) => !isIngredientNeededForMe(g));
+      let fIdx = 0;
+      while (batchKinds.length < 4 && fIdx < passForFriend.length) {
+        batchKinds.push(passForFriend[fIdx++]);
+      }
+    } else {
+      // Solo: include all needed items + unwanted filler up to 4 max
+      for (let i = 0; i < missing.length && batchKinds.length < 4; i++) {
+        batchKinds.push(missing[i]);
+      }
+    }
+
+    const unwantedPool = KITCHEN_ING_KEYS.filter((g) => !isIngredientNeededForMe(g));
+    const fallbackPool = unwantedPool.length ? unwantedPool : KITCHEN_ING_KEYS;
+    while (batchKinds.length < 4) {
+      batchKinds.push(fallbackPool[Math.floor(Math.random() * fallbackPool.length)]);
+    }
+
+    // Shuffle 4 items
+    for (let i = batchKinds.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = batchKinds[i];
+      batchKinds[i] = batchKinds[j];
+      batchKinds[j] = tmp;
+    }
+
+    const slotsX = [0.14, 0.39, 0.61, 0.86];
+    const currentLoose = k.items.filter((it) => !it.plating).length;
+    const toSpawn = Math.max(0, 4 - currentLoose);
+    for (let idx = 0; idx < toSpawn; idx++) {
+      const slotIdx = (currentLoose + idx) % 4;
+      const restY = 0.34 + (slotIdx % 2) * 0.14 + (Math.random() - 0.5) * 0.03;
+      spawnKitchenIngredient({
+        kind: batchKinds[idx],
+        xNorm: slotsX[slotIdx] + (Math.random() - 0.5) * 0.02,
+        yNorm: restY - 0.08,
+        restY,
+        vxNorm: 0,
+        vyNorm: 0.0025
+      });
+    }
+  }
+
+  function spawnKitchenIngredient(opts) {
+    const k = state.kitchen;
+    if (!k.order) pickNextKitchenOrder();
+    const o = opts || {};
+    let kind = o.kind;
+    if (!kind) {
+      const missing = getMissingKitchenReqs(k.order);
+      const unwanted = KITCHEN_ING_KEYS.filter((g) => !isIngredientNeededForMe(g));
+      if (missing.length && Math.random() < 0.6) {
+        kind = missing[Math.floor(Math.random() * missing.length)];
+      } else {
+        const pool = unwanted.length ? unwanted : KITCHEN_ING_KEYS;
+        kind = pool[Math.floor(Math.random() * pool.length)];
+      }
+    }
+
+    const fromSide = o.fromSide || null;
+    const xNorm = typeof o.xNorm === "number" ? o.xNorm : 0.2 + Math.random() * 0.6;
+    const restY = typeof o.restY === "number" ? o.restY : 0.34 + Math.random() * 0.18;
+    const yNorm = typeof o.yNorm === "number" ? o.yNorm : restY - 0.08;
+    k.items.push({
+      id: k.nextItemId++,
+      kind,
+      xNorm,
+      yNorm,
+      restY,
+      vxNorm: typeof o.vxNorm === "number" ? o.vxNorm : 0,
+      vyNorm: typeof o.vyNorm === "number" ? o.vyNorm : 0.002,
+      rot: typeof o.rot === "number" ? o.rot : (Math.random() - 0.5) * 0.4,
+      vrot: typeof o.vrot === "number" ? o.vrot : 0,
+      bobPhase: Math.random() * Math.PI * 2,
+      cuts: 0,
+      targetCuts: 3,
+      maxCuts: 6,
+      lastCutAt: 0,
+      chopped: !!o.chopped,
+      plating: false,
+      thrownByMe: false,
+      fromFriend: !!fromSide,
+      held: false,
+      bounced: 0
+    });
+  }
+
+  function setKitchenMode(mode) {
+    state.kitchen.mode = mode === "toss" ? "toss" : "cut";
+    updateKitchenUI();
+    if (padHint && state.tool === "kitchen") {
+      padHint.textContent =
+        state.kitchen.mode === "cut"
+          ? "Swipe Knife on board to slice multiple times! Switch to ✋ Drag / Pass to plate or pass"
+          : "Drag cut veggies onto Plate, or drag & fling off screen edge to pass to friend!";
+    }
+  }
+
+  function checkKitchenOrderServed() {
+    const k = state.kitchen;
+    if (!k.order || k.serveBanner) return;
+    if (k.order.done.every(Boolean)) {
+      k.served += 1;
+      playSound("serve");
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      for (let i = 0; i < 28; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 2.6 + Math.random() * 7.2;
+        state.particles.push({
+          x: w * 0.5,
+          y: h - 78,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 4.2,
+          size: 4 + Math.random() * 6,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.28,
+          color: PAINT_COLORS[Math.floor(Math.random() * PAINT_COLORS.length)],
+          alpha: 1,
+          kind: "confetti"
+        });
+      }
+      k.serveBanner = {
+        text: `🔔 ${k.order.icon} ${k.order.name} Served!`,
+        timer: 72
+      };
+      addArcheryPopup(w * 0.5, Math.max(80, h - 145), `🍽️ ${k.order.name} Complete!`, "#16a34a");
+      if (state.connected && state.targetCode.length === 4) {
+        publishMessage({
+          t: "kitchen_served",
+          name: k.order.name,
+          icon: k.order.icon,
+          served: k.served
+        }, state.targetCode);
+      }
+      updateKitchenUI();
+      setTimeout(() => {
+        if (state.kitchen.active) {
+          state.kitchen.serveBanner = null;
+          pickNextKitchenOrder();
+        }
+      }, 1050);
+    }
+  }
+
+  function tryPlateChoppedItem(item) {
+    const k = state.kitchen;
+    if (!k.order || !item.chopped || item.plating) return false;
+    for (let i = 0; i < k.order.reqs.length; i++) {
+      if (!k.order.done[i] && k.order.reqs[i] === item.kind) {
+        item.plating = true;
+        item.thrownByMe = false;
+        item.targetSlot = i;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function chopKitchenItem(item, sx1, sy1, sx2, sy2, w, h, cutAngleOverride, cutForceOverride, hitPieceIndex) {
+    if (!item || item.plating) return false;
+    const now = performance.now();
+    if (now - (item.lastCutAt || 0) < 200) return false;
+
+    const needed = isIngredientNeededForMe(item.kind);
+    const reqCuts = item.targetCuts || 3;
+    const maxCuts = needed ? reqCuts : (item.maxCuts || 6);
+    const curCuts = item.cuts || 0;
+    if (curCuts >= maxCuts) return false;
+
+    const k = state.kitchen;
+    const info = KITCHEN_ING_INFO[item.kind] || KITCHEN_ING_INFO.tomato;
+    item.cuts = curCuts + 1;
+    item.lastCutAt = now;
+    item.chopped = true;
+    item.vyNorm = -0.0042;
+    item.vxNorm = (Math.random() - 0.5) * 0.0025;
+    item.vrot = (Math.random() - 0.5) * 0.14;
+
+    const ix = typeof item.screenX === "number" ? item.screenX : item.xNorm * w;
+    const iy = typeof item.screenY === "number" ? item.screenY : item.yNorm * h;
+    const ang = typeof cutAngleOverride === "number" ? cutAngleOverride : (Math.atan2(sy2 - sy1, sx2 - sx1) || -0.6);
+    item.cutAngle = ang;
+    item.cutForce = typeof cutForceOverride === "number" ? cutForceOverride : 1.15;
+    item.cutPieceIndex = typeof hitPieceIndex === "number" ? hitPieceIndex : -1;
+
+    k.slashLines.push({
+      x1: ix - Math.cos(ang) * 44,
+      y1: iy - Math.sin(ang) * 44,
+      x2: ix + Math.cos(ang) * 44,
+      y2: iy + Math.sin(ang) * 44,
+      alpha: 1
+    });
+
+    if (!kitchen3D || !kitchen3D.initialized) {
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 2 + Math.random() * 5.2;
+        state.particles.push({
+          x: ix,
+          y: iy,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 2,
+          size: 2.5 + Math.random() * 3.8,
+          color: i % 2 === 0 ? info.color : info.accent,
+          alpha: 0.95,
+          life: 16 + Math.floor(Math.random() * 10),
+          kind: "kitchenSplash"
+        });
+      }
+    }
+
+    playSound("cut");
+    if (needed) {
+      if (item.cuts < reqCuts) {
+        addArcheryPopup(ix, Math.max(48, iy - 38), `🔪 Slice ${item.cuts}/${reqCuts}!`, "#16a34a");
+      } else {
+        addArcheryPopup(ix, Math.max(48, iy - 38), `✨ ${info.emoji} Ready! Drag to Plate`, "#16a34a");
+      }
+    } else {
+      addArcheryPopup(ix, Math.max(48, iy - 38), `🔪 Cut ${info.emoji} x${item.cuts} • Drag to Pass`, "#f59e0b");
+    }
+    return true;
+  }
+
+  function releaseKitchenToss(samples) {
+    const k = state.kitchen;
+    const item = k.items.find((it) => it.id === k.heldId);
+    k.heldId = null;
+    k.dragSource = null;
+    if (!item) return;
+
+    let vx = 0;
+    let vy = -0.008;
+    if (samples && samples.length >= 2) {
+      const last = samples[samples.length - 1];
+      let first = samples[0];
+      for (let i = samples.length - 2; i >= 0; i--) {
+        first = samples[i];
+        if (last.t - first.t >= 30) break;
+      }
+      const dt = Math.max(16, last.t - first.t);
+      const frames = dt / 16.67;
+      vx = ((last.xNorm - first.xNorm) / frames) * 1.15;
+      vy = ((last.yNorm - first.yNorm) / frames) * 1.15;
+    }
+
+    if (Math.hypot(vx, vy) < 0.01) {
+      vx = item.xNorm < 0.5 ? -0.022 : 0.022;
+      vy = -0.011;
+    }
+
+    item.vxNorm = Math.max(-0.042, Math.min(0.042, vx));
+    item.vyNorm = Math.max(-0.036, Math.min(0.016, vy));
+    item.thrownByMe = true;
+    item.held = false;
+    item.fromFriend = false;
+    playSound("throw");
+  }
+
+  function instantTossKitchenItem(item) {
+    if (!item || item.plating) return;
+    item.held = false;
+    item.thrownByMe = true;
+    item.fromFriend = false;
+    item.vxNorm = item.xNorm < 0.5 ? -0.025 : 0.025;
+    item.vyNorm = -0.012;
+    item.vrot = (item.vxNorm > 0 ? 1 : -1) * 0.14;
+    playSound("throw");
+  }
+
+  function spawnIncomingKitchenToss(msg) {
+    const k = state.kitchen;
+    if (!k.active) {
+      k.active = true;
+      setKitchen3DActive(true);
+      if (!k.order) pickNextKitchenOrder();
+      updateKitchenUI();
+    }
+    const enterLeft = msg.side === "left";
+    const item = {
+      id: k.nextItemId++,
+      kind: KITCHEN_ING_INFO[msg.kind] ? msg.kind : "tomato",
+      xNorm: enterLeft ? 0.03 : 0.97,
+      yNorm: Math.max(0.12, Math.min(0.75, msg.yNorm || 0.42)),
+      restY: Math.max(0.26, Math.min(0.55, msg.yNorm || 0.42)),
+      vxNorm: enterLeft ? Math.max(0.01, Math.abs(msg.vxNorm || 0.018)) : -Math.max(0.01, Math.abs(msg.vxNorm || 0.018)),
+      vyNorm: typeof msg.vyNorm === "number" ? Math.max(-0.022, Math.min(0.012, msg.vyNorm)) : -0.01,
+      rot: msg.rot || 0,
+      vrot: msg.vrot || 0.08,
+      bobPhase: Math.random() * Math.PI * 2,
+      cuts: msg.chopped ? 3 : 0,
+      targetCuts: 3,
+      maxCuts: 6,
+      lastCutAt: 0,
+      chopped: !!msg.chopped,
+      plating: false,
+      thrownByMe: false,
+      fromFriend: true,
+      held: false,
+      bounced: 0
+    };
+    k.items.push(item);
+    playSound("throw");
+
+    const info = KITCHEN_ING_INFO[item.kind];
+    addArcheryPopup(
+      enterLeft ? 95 : window.innerWidth - 95,
+      Math.max(55, item.yNorm * window.innerHeight - 25),
+      `📥 ${info.emoji} From Friend!`,
+      "#3b82f6"
+    );
+    startAnimLoop();
+  }
+
+  function updateKitchen(w, h) {
+    const k = state.kitchen;
+    if (!k.active) return;
+
+    if (k.serveBanner) {
+      k.serveBanner.timer -= 1;
+      if (k.serveBanner.timer <= 0) k.serveBanner = null;
+    }
+
+    for (let i = k.knifeTrail.length - 1; i >= 0; i--) {
+      k.knifeTrail[i].alpha -= 0.14;
+      if (k.knifeTrail[i].alpha <= 0) k.knifeTrail.splice(i, 1);
+    }
+
+    for (let i = k.slashLines.length - 1; i >= 0; i--) {
+      k.slashLines[i].alpha -= 0.1;
+      if (k.slashLines[i].alpha <= 0) k.slashLines.splice(i, 1);
+    }
+
+    const counterY = Math.max(0.55, (h - 128) / h);
+    const plateX = 0.5;
+    const plateY = Math.max(0.65, (h - 72) / h);
+    const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
+
+    for (let i = k.items.length - 1; i >= 0; i--) {
+      const it = k.items[i];
+      if (it.held) continue;
+
+      if (it.plating) {
+        it.xNorm += (plateX - it.xNorm) * 0.18;
+        it.yNorm += (plateY - it.yNorm) * 0.18;
+        it.rot *= 0.85;
+        if (Math.hypot((plateX - it.xNorm) * w, (plateY - it.yNorm) * h) < 16) {
+          if (k.order && typeof it.targetSlot === "number" && !k.order.done[it.targetSlot]) {
+            k.order.done[it.targetSlot] = true;
+            playSound("catch");
+            updateKitchenUI();
+            syncKitchenOrder();
+            checkKitchenOrderServed();
+          }
+          k.items.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (it.thrownByMe || it.fromFriend) {
+        it.xNorm += it.vxNorm;
+        it.yNorm += it.vyNorm;
+        it.vyNorm += KITCHEN_GRAVITY * 1.45;
+        it.rot += it.vrot;
+      } else {
+        // Hover smoothly in place inside the 4-ingredient prep zone (no endless falling)
+        it.bobPhase = (it.bobPhase || 0) + 0.045;
+        const targetY = (it.restY || 0.4) + Math.sin(it.bobPhase) * 0.008;
+        it.yNorm += (targetY - it.yNorm) * 0.14 + it.vyNorm;
+        it.vyNorm *= 0.78;
+        it.vxNorm *= 0.85;
+        it.xNorm += it.vxNorm;
+        it.rot *= 0.94;
+      }
+
+      // Cross-screen throw handoff at left / right edges
+      if (it.thrownByMe && (it.xNorm <= 0.0 || it.xNorm >= 1.0)) {
+        const enterSide = it.xNorm >= 1.0 ? "left" : "right";
+        const info = KITCHEN_ING_INFO[it.kind] || KITCHEN_ING_INFO.tomato;
+        if (isPaired) {
+          publishMessage({
+            t: "kitchen_toss",
+            kind: it.kind,
+            chopped: it.chopped,
+            side: enterSide,
+            yNorm: Number(Math.max(0.12, Math.min(0.76, it.yNorm)).toFixed(4)),
+            vxNorm: Number(it.vxNorm.toFixed(5)),
+            vyNorm: Number(it.vyNorm.toFixed(5)),
+            rot: Number(it.rot.toFixed(3)),
+            vrot: Number(it.vrot.toFixed(4))
+          }, state.targetCode);
+          addArcheryPopup(enterSide === "left" ? w - 85 : 85, Math.max(55, it.yNorm * h), `→ Sent ${info.emoji}!`, info.color);
+        } else {
+          k.passed += 1;
+          addArcheryPopup(enterSide === "left" ? w - 85 : 85, Math.max(55, it.yNorm * h), `📤 Passed ${info.emoji}!`, "#f59e0b");
+        }
+        k.items.splice(i, 1);
+        continue;
+      }
+
+      // Wall bounce when incoming from friend
+      if (it.fromFriend) {
+        if (it.xNorm < 0.06) {
+          it.xNorm = 0.06;
+          it.vxNorm = Math.abs(it.vxNorm) * 0.7;
+        } else if (it.xNorm > 0.94) {
+          it.xNorm = 0.94;
+          it.vxNorm = -Math.abs(it.vxNorm) * 0.7;
+        }
+      }
+
+      // Settle thrown/incoming item onto prep zone instead of falling off-screen or disappearing
+      if ((it.thrownByMe || it.fromFriend) && it.yNorm >= counterY) {
+        it.yNorm = counterY;
+        it.vyNorm = -Math.abs(it.vyNorm) * 0.45;
+        it.vxNorm *= 0.82;
+        it.vrot *= 0.75;
+        it.bounced += 1;
+        if (it.bounced >= 2 && Math.abs(it.vyNorm) < 0.003) {
+          it.fromFriend = false;
+          it.thrownByMe = false;
+          it.restY = Math.min(counterY - 0.04, 0.48);
+          it.vyNorm = 0;
+          it.vxNorm = 0;
+        }
+      } else if (it.yNorm > 1.06 || it.xNorm < -0.08 || it.xNorm > 1.08) {
+        k.items.splice(i, 1);
+      }
+    }
+  }
+
+  function drawKitchenIngredient(ctx, kind, x, y, r, rot, chopped) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot || 0);
+
+    if (chopped) {
+      // 3D thick extruded sliced halves with inner cross-sections & bevel thickness
+      const drawHalf = (ox, oy, ang) => {
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.rotate(ang);
+        const depth = Math.max(2, r * 0.22);
+
+        if (kind === "tomato") {
+          ctx.fillStyle = "#991b1b";
+          ctx.beginPath();
+          ctx.ellipse(0, depth, r * 0.68, r * 0.56, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const tg = ctx.createRadialGradient(-r * 0.2, -r * 0.2, r * 0.08, 0, 0, r * 0.68);
+          tg.addColorStop(0, "#ff8787");
+          tg.addColorStop(0.55, "#ef4444");
+          tg.addColorStop(1, "#b91c1c");
+          ctx.fillStyle = tg;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.68, r * 0.56, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(254, 202, 202, 0.72)";
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.48, r * 0.38, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fef08a";
+          for (let s = 0; s < 5; s++) {
+            const a = (s * Math.PI * 2) / 5;
+            ctx.beginPath();
+            ctx.arc(Math.cos(a) * r * 0.27, Math.sin(a) * r * 0.21, r * 0.075, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = "rgba(255,255,255,0.45)";
+          ctx.beginPath();
+          ctx.ellipse(-r * 0.22, -r * 0.22, r * 0.16, r * 0.07, -0.4, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (kind === "carrot") {
+          ctx.fillStyle = "#9a3412";
+          ctx.beginPath();
+          ctx.ellipse(0, depth, r * 0.54, r * 0.42, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const cg = ctx.createRadialGradient(-r * 0.15, -r * 0.15, 1, 0, 0, r * 0.55);
+          cg.addColorStop(0, "#fdba74");
+          cg.addColorStop(0.5, "#f97316");
+          cg.addColorStop(1, "#c2410c");
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.54, r * 0.42, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ffedd5";
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.21, r * 0.16, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (kind === "lettuce") {
+          ctx.fillStyle = "#14532d";
+          ctx.beginPath();
+          ctx.ellipse(0, depth * 0.8, r * 0.72, r * 0.36, 0.15, 0, Math.PI * 2);
+          ctx.fill();
+          const lg = ctx.createLinearGradient(-r * 0.5, -r * 0.3, r * 0.5, r * 0.3);
+          lg.addColorStop(0, "#86efac");
+          lg.addColorStop(0.5, "#22c55e");
+          lg.addColorStop(1, "#15803d");
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.72, r * 0.36, 0.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#dcfce7";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.48, -r * 0.04);
+          ctx.quadraticCurveTo(0, r * 0.05, r * 0.48, r * 0.04);
+          ctx.stroke();
+        } else if (kind === "onion") {
+          ctx.strokeStyle = "#581c87";
+          ctx.lineWidth = Math.max(2.4, r * 0.2);
+          ctx.beginPath();
+          ctx.ellipse(0, depth * 0.8, r * 0.54, r * 0.42, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = "#a855f7";
+          ctx.lineWidth = Math.max(2.4, r * 0.2);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.54, r * 0.42, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = "#faf5ff";
+          ctx.lineWidth = Math.max(1.5, r * 0.13);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.35, r * 0.26, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (kind === "cheese") {
+          // Thick 3D cheese triangle cube
+          ctx.fillStyle = "#ca8a04";
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.5, r * 0.3);
+          ctx.lineTo(r * 0.54, r * 0.3);
+          ctx.lineTo(r * 0.54, r * 0.3 + depth);
+          ctx.lineTo(-r * 0.5, r * 0.3 + depth);
+          ctx.closePath();
+          ctx.fill();
+          const chg = ctx.createLinearGradient(-r * 0.4, -r * 0.5, r * 0.4, r * 0.4);
+          chg.addColorStop(0, "#fef9c3");
+          chg.addColorStop(0.55, "#facc15");
+          chg.addColorStop(1, "#eab308");
+          ctx.fillStyle = chg;
+          ctx.strokeStyle = "#a16207";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.5, r * 0.3);
+          ctx.lineTo(r * 0.54, r * 0.3);
+          ctx.lineTo(0.05 * r, -r * 0.52);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else if (kind === "mushroom") {
+          ctx.fillStyle = "#78350f";
+          ctx.beginPath();
+          ctx.arc(0, depth * 0.5, r * 0.52, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = "#fef3c7";
+          ctx.strokeStyle = "#92400e";
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(0, -r * 0.06, r * 0.5, Math.PI, 0);
+          ctx.lineTo(r * 0.16, r * 0.52);
+          ctx.lineTo(-r * 0.16, r * 0.52);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = "#065f46";
+          ctx.lineWidth = Math.max(2.6, r * 0.24);
+          ctx.beginPath();
+          ctx.ellipse(0, depth * 0.7, r * 0.5, r * 0.38, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = "#10b981";
+          ctx.lineWidth = Math.max(2.6, r * 0.24);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.5, r * 0.38, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+      drawHalf(-r * 0.4, -r * 0.14, -0.22);
+      drawHalf(r * 0.4, r * 0.16, 0.24);
+      ctx.restore();
+      return;
+    }
+
+    // Whole realistic 3D shaded & specular-lit ingredients
+    if (kind === "tomato") {
+      // 3D sphere shading + warm underside bounce
+      const g = ctx.createRadialGradient(-r * 0.34, -r * 0.32, r * 0.1, 0, 0, r * 1.05);
+      g.addColorStop(0, "#ff9b9b");
+      g.addColorStop(0.28, "#ef4444");
+      g.addColorStop(0.78, "#b91c1c");
+      g.addColorStop(1, "#7f1d1d");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.04, r * 0.94, r * 0.86, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glossy skin specular highlight
+      ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.34, -r * 0.28, r * 0.24, r * 0.12, -0.58, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3D dark calyx shadow + crisp green stem star
+      ctx.fillStyle = "rgba(69, 10, 10, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.54, r * 0.32, r * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#15803d";
+      ctx.strokeStyle = "#14532d";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.34, -r * 0.56);
+      ctx.lineTo(-r * 0.08, -r * 0.68);
+      ctx.lineTo(0, -r * 0.98);
+      ctx.lineTo(r * 0.1, -r * 0.68);
+      ctx.lineTo(r * 0.36, -r * 0.56);
+      ctx.lineTo(r * 0.12, -r * 0.44);
+      ctx.lineTo(-r * 0.1, -r * 0.44);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (kind === "carrot") {
+      // Lush 3D leafy green stems
+      const lg = ctx.createLinearGradient(-r * 0.2, -r * 1.1, r * 0.2, -r * 0.5);
+      lg.addColorStop(0, "#4ade80");
+      lg.addColorStop(1, "#15803d");
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.52);
+      ctx.quadraticCurveTo(-r * 0.4, -r * 0.9, -r * 0.28, -r * 1.08);
+      ctx.lineTo(-r * 0.06, -r * 0.84);
+      ctx.lineTo(0, -r * 1.12);
+      ctx.lineTo(r * 0.08, -r * 0.84);
+      ctx.lineTo(r * 0.3, -r * 1.06);
+      ctx.quadraticCurveTo(r * 0.36, -r * 0.82, 0, -r * 0.52);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tapered 3D cylindrical carrot cone
+      const cg = ctx.createLinearGradient(-r * 0.46, 0, r * 0.46, 0);
+      cg.addColorStop(0, "#ea580c");
+      cg.addColorStop(0.28, "#fdba74");
+      cg.addColorStop(0.62, "#f97316");
+      cg.addColorStop(1, "#9a3412");
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.44, -r * 0.56);
+      ctx.quadraticCurveTo(0, -r * 0.72, r * 0.44, -r * 0.56);
+      ctx.quadraticCurveTo(r * 0.26, r * 0.35, 0, r * 1.02);
+      ctx.quadraticCurveTo(-r * 0.26, r * 0.35, -r * 0.44, -r * 0.56);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(124, 45, 18, 0.48)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.24, -r * 0.26);
+      ctx.quadraticCurveTo(0, -r * 0.2, r * 0.2, -r * 0.28);
+      ctx.moveTo(-r * 0.16, r * 0.16);
+      ctx.quadraticCurveTo(0, r * 0.22, r * 0.15, r * 0.15);
+      ctx.stroke();
+    } else if (kind === "lettuce") {
+      // Multi-layered 3D leafy sphere
+      const bg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.15, 0, 0, r * 1.05);
+      bg.addColorStop(0, "#86efac");
+      bg.addColorStop(0.5, "#22c55e");
+      bg.addColorStop(1, "#14532d");
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Overlapping 3D ruffled leaf cups
+      [
+        { ox: -0.24, oy: -0.2, rad: 0.56, c0: "#bbf7d0", c1: "#16a34a" },
+        { ox: 0.26, oy: -0.1, rad: 0.52, c0: "#86efac", c1: "#15803d" },
+        { ox: 0.0, oy: 0.26, rad: 0.54, c0: "#4ade80", c1: "#14532d" }
+      ].forEach((lf) => {
+        const lg = ctx.createRadialGradient(lf.ox * r - r * 0.12, lf.oy * r - r * 0.12, 1, lf.ox * r, lf.oy * r, lf.rad * r);
+        lg.addColorStop(0, lf.c0);
+        lg.addColorStop(1, lf.c1);
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(lf.ox * r, lf.oy * r, lf.rad * r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(220, 252, 231, 0.55)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(lf.ox * r, lf.oy * r, lf.rad * r * 0.72, -0.4, 1.8);
+        ctx.stroke();
+      });
+    } else if (kind === "onion") {
+      const og = ctx.createRadialGradient(-r * 0.3, -r * 0.18, r * 0.1, 0, r * 0.1, r * 1.05);
+      og.addColorStop(0, "#f5d0fe");
+      og.addColorStop(0.32, "#a855f7");
+      og.addColorStop(0.75, "#7e22ce");
+      og.addColorStop(1, "#3b0764");
+      ctx.fillStyle = og;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.98);
+      ctx.quadraticCurveTo(r * 0.98, -r * 0.08, r * 0.7, r * 0.62);
+      ctx.quadraticCurveTo(0, r * 1.04, -r * 0.7, r * 0.62);
+      ctx.quadraticCurveTo(-r * 0.98, -r * 0.08, 0, -r * 0.98);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(250, 245, 255, 0.38)";
+      ctx.lineWidth = 1.3;
+      for (let rib = -1; rib <= 1; rib++) {
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.85);
+        ctx.quadraticCurveTo(rib * r * 0.52, r * 0.1, rib * r * 0.28, r * 0.85);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(255,255,255,0.42)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.26, -r * 0.1, r * 0.14, r * 0.28, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === "cheese") {
+      // True 3D triangular perspective cheese wedge
+      // Right/front shaded cut face
+      ctx.fillStyle = "#eab308";
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.84, r * 0.22);
+      ctx.lineTo(r * 0.84, r * 0.48);
+      ctx.lineTo(r * 0.84, r * 0.8);
+      ctx.lineTo(-r * 0.84, r * 0.56);
+      ctx.closePath();
+      ctx.fill();
+
+      // Side crust face
+      ctx.fillStyle = "#ca8a04";
+      ctx.beginPath();
+      ctx.moveTo(r * 0.84, r * 0.48);
+      ctx.lineTo(r * 0.55, -r * 0.72);
+      ctx.lineTo(r * 0.55, -r * 0.42);
+      ctx.lineTo(r * 0.84, r * 0.8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright top face
+      const tg = ctx.createLinearGradient(-r * 0.8, -r * 0.6, r * 0.8, r * 0.5);
+      tg.addColorStop(0, "#fef9c3");
+      tg.addColorStop(0.5, "#fde047");
+      tg.addColorStop(1, "#facc15");
+      ctx.fillStyle = tg;
+      ctx.strokeStyle = "#a16207";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.84, r * 0.22);
+      ctx.lineTo(r * 0.84, r * 0.48);
+      ctx.lineTo(r * 0.55, -r * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 3D recessed Swiss holes (inner shadow + lower rim light)
+      [
+        { hx: -0.1, hy: 0.08, hr: 0.17 },
+        { hx: 0.36, hy: -0.14, hr: 0.13 },
+        { hx: 0.22, hy: 0.56, hr: 0.11 }
+      ].forEach((h) => {
+        ctx.fillStyle = "#a16207";
+        ctx.beginPath();
+        ctx.ellipse(h.hx * r, h.hy * r, h.hr * r, h.hr * r * 0.72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fde047";
+        ctx.beginPath();
+        ctx.ellipse(h.hx * r + 1, h.hy * r + 1.4, h.hr * r * 0.75, h.hr * r * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else if (kind === "mushroom") {
+      // 3D cylindrical cream stalk
+      const sg = ctx.createLinearGradient(-r * 0.32, 0, r * 0.32, 0);
+      sg.addColorStop(0, "#d6c5a9");
+      sg.addColorStop(0.35, "#fefce8");
+      sg.addColorStop(1, "#a89272");
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.3, -r * 0.08, r * 0.6, r * 0.96, r * 0.22);
+      ctx.fill();
+
+      // Dark underside gills
+      ctx.fillStyle = "#451a03";
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.04, r * 0.9, r * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3D domed chestnut cap
+      const mg = ctx.createRadialGradient(-r * 0.32, -r * 0.45, r * 0.08, 0, -r * 0.1, r * 1.0);
+      mg.addColorStop(0, "#f59e0b");
+      mg.addColorStop(0.35, "#b45309");
+      mg.addColorStop(1, "#78350f");
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.06, r * 0.94, Math.PI, 0);
+      ctx.quadraticCurveTo(0, r * 0.1, -r * 0.94, -r * 0.06);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.35, -r * 0.5, r * 0.2, r * 0.1, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // 3D 3-lobed bell pepper
+      const lobeColors = [
+        { ox: -0.36, c0: "#6ee7b7", c1: "#047857" },
+        { ox: 0.36, c0: "#34d399", c1: "#065f46" },
+        { ox: 0, c0: "#a7f3d0", c1: "#059669" }
+      ];
+      lobeColors.forEach((lb) => {
+        const pg = ctx.createRadialGradient(lb.ox * r - r * 0.14, -r * 0.2, r * 0.08, lb.ox * r, r * 0.1, r * 0.72);
+        pg.addColorStop(0, lb.c0);
+        pg.addColorStop(1, lb.c1);
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.roundRect((lb.ox - 0.38) * r, -r * 0.62, r * 0.76, r * 1.46, r * 0.36);
+        ctx.fill();
+      });
+      ctx.fillStyle = "rgba(255, 255, 255, 0.44)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.2, -r * 0.22, r * 0.13, r * 0.28, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#14532d";
+      ctx.lineWidth = Math.max(2.5, r * 0.16);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.58);
+      ctx.quadraticCurveTo(r * 0.16, -r * 0.92, r * 0.3, -r * 0.96);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawKitchenKnife(ctx, x, y, angle, isGhost, mode, label) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (isGhost) ctx.globalAlpha = 0.45;
+    ctx.rotate(angle || -0.65);
+
+    if (mode === "toss") {
+      // 3D padded chef grab mitt
+      ctx.shadowColor = "rgba(15, 23, 42, 0.34)";
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 5;
+      const g = ctx.createRadialGradient(-4, -4, 2, 0, 0, 15);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(1, "#fed7aa");
+      ctx.fillStyle = g;
+      ctx.strokeStyle = "#ea580c";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowColor = "transparent";
+      ctx.font = "700 15px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("✋", 0, 1);
+    } else {
+      // 3D Forged Stainless-Steel Chef's Knife + Brass Bolster + Walnut Handle
+      // Contact/hover shadow beneath blade
+      ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+      ctx.beginPath();
+      ctx.moveTo(-22, 8);
+      ctx.lineTo(42, 5);
+      ctx.quadraticCurveTo(46, 13, 35, 16);
+      ctx.lineTo(-22, 16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Brushed 3D steel blade
+      const bladeGrad = ctx.createLinearGradient(0, -11, 42, 8);
+      bladeGrad.addColorStop(0, "#f8fafc");
+      bladeGrad.addColorStop(0.42, "#cbd5e1");
+      bladeGrad.addColorStop(0.75, "#ffffff");
+      bladeGrad.addColorStop(1, "#64748b");
+      ctx.fillStyle = bladeGrad;
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.lineTo(42, -9.5);
+      ctx.quadraticCurveTo(48, -1, 36, 8);
+      ctx.lineTo(0, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Razor bevel glint edge
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(3, 6.2);
+      ctx.quadraticCurveTo(25, 6.5, 37, 5);
+      ctx.stroke();
+
+      // Brass bolster guard
+      const bolGrad = ctx.createLinearGradient(-3, -5, 3, 9);
+      bolGrad.addColorStop(0, "#fef08a");
+      bolGrad.addColorStop(0.5, "#d97706");
+      bolGrad.addColorStop(1, "#78350f");
+      ctx.fillStyle = bolGrad;
+      ctx.fillRect(-3, -4.5, 5, 12.5);
+
+      // Sculpted 3D walnut handle + specular top edge + brass rivets
+      const hGrad = ctx.createLinearGradient(0, -5, 0, 8);
+      hGrad.addColorStop(0, "#b45309");
+      hGrad.addColorStop(0.45, "#78350f");
+      hGrad.addColorStop(1, "#271003");
+      ctx.fillStyle = hGrad;
+      ctx.strokeStyle = "#271003";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-26, -4, 24, 10.5, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fef08a";
+      [-19, -13, -7].forEach((rx) => {
+        ctx.beginPath();
+        ctx.arc(rx, 1.3, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    if (label) {
+      ctx.rotate(-(angle || -0.65));
+      ctx.font = "800 10px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = isGhost ? "#475569" : "#172033";
+      ctx.fillText(label, 0, 25);
+    }
+    ctx.restore();
+  }
+
+  function drawKitchen(ctx, w, h) {
+    const k = state.kitchen;
+    if (!k.active) return;
+
+    const using3D = !!(kitchen3D && kitchen3D.initialized && kitchen3D.active);
+    const botY = h - 24;
+
+    if (using3D) {
+      kitchen3D.updateAndRender(k.items, k.order, k.mode, k.friendCursor);
+
+      // Project crisp HUD tags beneath each 3D ingredient mesh
+      for (let i = 0; i < k.items.length; i++) {
+        const it = k.items[i];
+        if (it.plating || typeof it.screenX !== "number" || typeof it.screenY !== "number") continue;
+        const ix = it.screenX;
+        const iy = it.screenY;
+        const neededMe = isIngredientNeededForMe(it.kind);
+        const neededFriend = doesFriendNeedIngredient(it.kind);
+        const onBoard = it.onBoard !== false;
+        const reqCuts = it.targetCuts || 3;
+        const curCuts = it.cuts || 0;
+        let tagText = "";
+        let tagBg = "rgba(15, 23, 42, 0.82)";
+        if (it.fromFriend) {
+          tagText = neededMe
+            ? (curCuts >= reqCuts ? "✋ DRAG TO PLATE" : (onBoard ? (curCuts > 0 ? `🔪 SLICE ${curCuts}/${reqCuts}` : "🔪 SLICE ME!") : "📥 DRAG TO BOARD"))
+            : "📥 FROM FRIEND";
+          tagBg = neededMe ? "#16a34a" : "#2563eb";
+        } else if (neededMe && curCuts < reqCuts) {
+          tagText = onBoard ? (curCuts > 0 ? `🔪 SLICE ${curCuts}/${reqCuts}` : "🔪 SLICE ME!") : "✋ DRAG TO BOARD";
+          tagBg = onBoard ? "#16a34a" : "#0284c7";
+        } else if (neededMe && curCuts >= reqCuts) {
+          tagText = "🍽️ DRAG TO PLATE →";
+          tagBg = "#16a34a";
+        } else if (neededFriend && !neededMe) {
+          tagText = curCuts > 0 ? `🎁 DRAG TO PASS x${curCuts} →` : "🎁 DRAG TO PASS →";
+          tagBg = "#ea580c";
+        } else if (!neededMe) {
+          tagText = curCuts > 0 ? `🔪 x${curCuts} • ✋ DRAG TO PASS →` : "✋ DRAG TO PASS →";
+          tagBg = "#d97706";
+        }
+
+        if (tagText) {
+          ctx.save();
+          ctx.font = "800 9.5px Inter, sans-serif";
+          const tw = ctx.measureText(tagText).width + 12;
+          ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
+          ctx.shadowBlur = 4;
+          ctx.shadowOffsetY = 2;
+          ctx.fillStyle = tagBg;
+          ctx.beginPath();
+          ctx.roundRect(ix - tw * 0.5, iy + 28, tw, 17, 8.5);
+          ctx.fill();
+          ctx.shadowColor = "transparent";
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tagText, ix, iy + 36.5);
+          ctx.restore();
+        }
+      }
+    } else {
+      // 2D Fallback Stage if WebGL/Three.js is unavailable (cutting board only, no tabletop)
+      const topY = Math.round(h * 0.22);
+      const topHalf = Math.min(w * 0.4, 440);
+      const botHalf = Math.min(w * 0.48, 560);
+      const cx = w * 0.5;
+
+      ctx.save();
+      const cbTopY = Math.round(topY + (botY - topY) * 0.08);
+      const cbBotY = Math.round(topY + (botY - topY) * 0.66);
+      const cbTopW = topHalf * 0.84;
+      const cbBotW = botHalf * 0.78;
+      ctx.fillStyle = "#e2c396";
+      ctx.strokeStyle = "#b88a58";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - cbTopW, cbTopY);
+      ctx.lineTo(cx + cbTopW, cbTopY);
+      ctx.lineTo(cx + cbBotW, cbBotY);
+      ctx.lineTo(cx - cbBotW, cbBotY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      for (let i = 0; i < k.items.length; i++) {
+        const it = k.items[i];
+        const ix = it.xNorm * w;
+        const iy = it.yNorm * h;
+        const r = 24;
+        drawKitchenIngredient(ctx, it.kind, ix, iy, r, it.rot, it.chopped);
+      }
+    }
+
+    // 2. Crisp blade slash flashes
+    for (let i = 0; i < k.slashLines.length; i++) {
+      const s = k.slashLines[i];
+      ctx.save();
+      ctx.shadowColor = "#ffffff";
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${s.alpha})`;
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Bottom Task Order Chit (compact when 3D Serving Plate is visible on counter!)
+    const stationW = using3D ? Math.min(w - 28, 340) : Math.min(w - 28, 430);
+    const stationH = 74;
+    const sx = (w - stationW) * 0.5;
+    const sy = h - stationH - 12;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = "rgba(255, 252, 245, 0.94)";
+    ctx.strokeStyle = "#b45309";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(sx, sy, stationW, stationH, 16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowColor = "transparent";
+
+    if (!using3D) {
+      const plateCx = sx + stationW - 50;
+      const plateCy = sy + stationH * 0.52;
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(plateCx, plateCy, 35, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    if (k.order) {
+      ctx.textAlign = "left";
+      ctx.font = "800 12.5px Inter, sans-serif";
+      ctx.fillStyle = "#172033";
+      ctx.fillText(`${k.order.icon} Task: ${k.order.name}`, sx + 14, sy + 20);
+
+      ctx.font = "700 10px Inter, sans-serif";
+      ctx.fillStyle = "#64748b";
+      const rightSummary = k.friendOrder
+        ? `Friend: ${k.friendOrder.icon} ${k.friendOrder.doneCount || 0}/${k.friendOrder.total || 3}`
+        : `Served: ${k.served} • ${k.mode === "cut" ? "🔪 Swipe Knife on Board" : "✋ Drag / Toss"}`;
+      ctx.fillText(rightSummary, sx + 14, sy + 65);
+
+      const slotW = using3D ? 96 : 68;
+      k.order.reqs.forEach((req, idx) => {
+        const info = KITCHEN_ING_INFO[req] || KITCHEN_ING_INFO.tomato;
+        const done = !!k.order.done[idx];
+        const bx = sx + 14 + idx * (slotW + 6);
+        const by = sy + 28;
+        ctx.fillStyle = done ? "#dcfce7" : "#ffffff";
+        ctx.strokeStyle = done ? "#16a34a" : "#cbd5e1";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, slotW, 24, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "700 10.5px Inter, sans-serif";
+        ctx.fillStyle = done ? "#166534" : "#334155";
+        ctx.fillText(`${done ? "✓" : ""} ${info.emoji} ${info.name}`, bx + 6, by + 15.5);
+      });
+    }
+    ctx.restore();
+
+    // 4. Served celebration banner
+    if (k.serveBanner) {
+      ctx.save();
+      ctx.font = "900 22px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#16a34a";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 5;
+      ctx.strokeText(k.serveBanner.text, w * 0.5, sy - 18);
+      ctx.fillText(k.serveBanner.text, w * 0.5, sy - 18);
+      ctx.restore();
+    }
+
+    // 5. Fallback 2D knife trail + cursors
+    if (k.knifeTrail.length > 1) {
+      ctx.save();
+      ctx.lineCap = "round";
+      for (let i = 1; i < k.knifeTrail.length; i++) {
+        const p0 = k.knifeTrail[i - 1];
+        const p1 = k.knifeTrail[i];
+        ctx.strokeStyle = `rgba(255, 255, 255, ${Math.max(0, p1.alpha * 0.92)})`;
+        ctx.lineWidth = 2 + i * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (!using3D && k.cursorActive) {
+      drawKitchenKnife(ctx, k.cursorX, k.cursorY, k.knifeAngle, false, k.mode, null);
+    }
+  }
+
+  function drawKitchenPadPreview() {
+    if (!padCtx || !padCanvas || state.tool !== "kitchen") return;
+    resizePad();
+    const rect = padCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const w = rect.width;
+    const h = rect.height;
+    const k = state.kitchen;
+
+    padCtx.clearRect(0, 0, w, h);
+    padCtx.save();
+
+    // Kitchen counter floor line & pass zone arrow
+    padCtx.strokeStyle = "rgba(217, 119, 6, 0.3)";
+    padCtx.setLineDash([4, 4]);
+    padCtx.beginPath();
+    padCtx.moveTo(w - 14, 6);
+    padCtx.lineTo(w - 14, h - 6);
+    padCtx.stroke();
+    padCtx.setLineDash([]);
+
+    padCtx.font = "700 9px Inter, sans-serif";
+    padCtx.fillStyle = "#92400e";
+    padCtx.textAlign = "right";
+    padCtx.fillText("Toss to Friend →", w - 18, 13);
+
+    // Order header inside pad
+    if (k.order) {
+      padCtx.textAlign = "left";
+      padCtx.fillStyle = "#172033";
+      const slots = k.order.reqs.map((r, i) => `${k.order.done[i] ? "✓" : ""}${KITCHEN_ING_INFO[r].emoji}`).join(" ");
+      padCtx.fillText(`${k.order.icon} ${slots}`, 8, 13);
+    }
+
+    // Render live falling items on pad
+    for (let i = 0; i < k.items.length; i++) {
+      const it = k.items[i];
+      const ix = Math.max(10, Math.min(w - 10, it.xNorm * w));
+      const iy = Math.max(16, Math.min(h - 10, it.yNorm * h));
+      drawKitchenIngredient(padCtx, it.kind, ix, iy, 8, it.rot, it.chopped);
+    }
+
+    padCtx.restore();
+  }
+
+  // =========================================================
   // WEBSITE GRAVITY FALL PRANK (All DOM elements collapse!)
   // =========================================================
   function collectFallElements() {
@@ -3342,10 +4771,21 @@
     state.catcher.ball = null;
     state.catcher.held = false;
     state.catcher.rally = 0;
+    state.kitchen.items = [];
+    state.kitchen.heldId = null;
+    state.kitchen.knifeTrail = [];
+    state.kitchen.slashLines = [];
+    state.kitchen.serveBanner = null;
+    if (state.kitchen.active) {
+      pickNextKitchenOrder();
+      updateKitchenUI();
+      if (state.tool === "kitchen") drawKitchenPadPreview();
+    }
     state.sticker.chops = [];
     restoreGravityElements();
     updateArcheryUI();
     updateCatcherUI();
+    updateKitchenUI();
     overlayCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     if (padCtx && padCanvas) {
       const rect = padCanvas.getBoundingClientRect();
@@ -3464,7 +4904,7 @@
             continue;
           }
         } else {
-          p.alpha -= p.kind === "shard" ? 0.022 : p.kind === "confetti" ? 0.011 : p.kind === "paperShred" ? 0.015 : 0.06;
+          p.alpha -= p.kind === "shard" ? 0.022 : p.kind === "confetti" ? 0.011 : p.kind === "paperShred" ? 0.015 : p.kind === "kitchenSplash" ? 0.045 : 0.06;
           if (p.alpha <= 0.02 || p.y > h + 30) {
             state.particles.splice(i, 1);
             continue;
@@ -3496,6 +4936,12 @@
           overlayCtx.moveTo(-p.size * 0.55, -p.size * 0.25);
           overlayCtx.lineTo(p.size * 0.65, -p.size * 0.1 * (p.skew || 0.5));
           overlayCtx.stroke();
+        } else if (p.kind === "kitchenSplash") {
+          overlayCtx.fillStyle = p.color;
+          overlayCtx.globalAlpha = Math.max(0, p.alpha);
+          overlayCtx.beginPath();
+          overlayCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          overlayCtx.fill();
         } else if (p.kind === "paint") {
           overlayCtx.fillStyle = p.color;
           overlayCtx.beginPath();
@@ -3556,6 +5002,13 @@
         drawCatcherPadPreview();
       }
 
+      // Chaotic Kitchen mini-game
+      updateKitchen(w, h);
+      drawKitchen(overlayCtx, w, h);
+      if (state.tool === "kitchen" && !panel.hidden) {
+        drawKitchenPadPreview();
+      }
+
       // Website Gravity Fall physics
       updateGravityBodies(w, h);
 
@@ -3570,10 +5023,11 @@
         !!state.archery.banner;
 
       const catcherBusy = state.catcher.active || !!state.catcher.ball;
+      const kitchenBusy = state.kitchen.active || state.kitchen.items.length > 0;
       const gravityBusy = state.gravity.active && state.gravity.settling;
       const stickerBusy = state.sticker.chops.length > 0;
 
-      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy || gravityBusy || stickerBusy) {
+      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy || kitchenBusy || gravityBusy || stickerBusy) {
         requestAnimationFrame(tick);
       } else {
         state.animating = false;
@@ -3943,6 +5397,9 @@
       state.catcher.role = "catcher";
       state.catcher.active = true;
       state.catcher.ball = null;
+      state.kitchen.active = false;
+      state.kitchen.items = [];
+      setKitchen3DActive(false);
       updateCatcherUI();
       startAnimLoop();
       if (state.tool === "catcher") drawCatcherPadPreview();
@@ -3965,6 +5422,57 @@
       }
       updateCatcherUI();
       startAnimLoop();
+    } else if (msg.t === "kitchen_start") {
+      state.kitchen.active = true;
+      state.catcher.active = false;
+      state.catcher.ball = null;
+      state.catcher.net.nodes = null;
+      state.archery.active = false;
+      setKitchen3DActive(true);
+      if (!state.kitchen.order) pickNextKitchenOrder();
+      else {
+        if (state.kitchen.items.filter((it) => !it.plating).length === 0) spawnKitchenBatchForOrder(false);
+        syncKitchenOrder();
+      }
+      updateKitchenUI();
+      startAnimLoop();
+      if (state.tool === "kitchen") drawKitchenPadPreview();
+    } else if (msg.t === "kitchen_order") {
+      state.kitchen.friendOrder = {
+        name: msg.name,
+        icon: msg.icon || "🍽️",
+        needed: Array.isArray(msg.needed) ? msg.needed : [],
+        missingFromFriend: Array.isArray(msg.missingFromFriend) ? msg.missingFromFriend : [],
+        total: msg.total || 3,
+        doneCount: msg.doneCount || 0
+      };
+      // Ensure untouched non-needed items in my current 4 include what friend actually needs
+      const wantFromMe = state.kitchen.friendOrder.missingFromFriend.filter((g) => !isIngredientNeededForMe(g));
+      if (wantFromMe.length && state.kitchen.items.length) {
+        let wIdx = 0;
+        for (let i = 0; i < state.kitchen.items.length && wIdx < wantFromMe.length; i++) {
+          const it = state.kitchen.items[i];
+          if (!it.chopped && !it.plating && !it.fromFriend && !isIngredientNeededForMe(it.kind) && wantFromMe.indexOf(it.kind) === -1) {
+            it.kind = wantFromMe[wIdx++];
+          }
+        }
+      }
+      startAnimLoop();
+    } else if (msg.t === "kitchen_toss") {
+      spawnIncomingKitchenToss(msg);
+    } else if (msg.t === "kitchen_cursor") {
+      state.kitchen.friendCursor = {
+        active: true,
+        xNorm: typeof msg.xNorm === "number" ? msg.xNorm : 0.5,
+        yNorm: typeof msg.yNorm === "number" ? msg.yNorm : 0.5,
+        mode: msg.mode === "toss" ? "toss" : "cut",
+        lastSeen: performance.now()
+      };
+      if (state.kitchen.active) startAnimLoop();
+    } else if (msg.t === "kitchen_served") {
+      addArcheryPopup(window.innerWidth * 0.5, 84, `🎉 Friend Served ${msg.icon || "🍽️"} ${msg.name || "Dish"}!`, "#16a34a");
+      playSound("serve");
+      startAnimLoop();
     }
     else if (msg.t === "archer_state") {
       state.archery.friendX = typeof msg.xNorm === "number" ? msg.xNorm : state.archery.friendX;
@@ -3975,6 +5483,9 @@
         state.catcher.ball = null;
         state.catcher.held = false;
         state.catcher.net.nodes = null;
+        state.kitchen.active = false;
+        state.kitchen.items = [];
+        setKitchen3DActive(false);
       }
       if (msg.active && !state.archery.active) {
         state.archery.active = true;
@@ -4210,6 +5721,9 @@
     if (catcherBar) {
       catcherBar.hidden = tool !== "catcher";
     }
+    if (kitchenBar) {
+      kitchenBar.hidden = tool !== "kitchen";
+    }
     if (stickerBar) {
       stickerBar.hidden = tool !== "sticker";
     }
@@ -4223,7 +5737,7 @@
       setTimeout(drawArcheryPadPreview, 0);
     } else {
       state.archery.active = false;
-      if (tool !== "catcher" && padCtx && padCanvas) {
+      if (tool !== "catcher" && tool !== "kitchen" && padCtx && padCanvas) {
         const rect = padCanvas.getBoundingClientRect();
         padCtx.clearRect(0, 0, rect.width || 276, rect.height || 168);
       }
@@ -4248,6 +5762,29 @@
       state.catcher.held = false;
       state.catcher.net.nodes = null;
     }
+    if (tool === "kitchen") {
+      state.kitchen.active = true;
+      setKitchen3DActive(true);
+      if (!state.kitchen.order) pickNextKitchenOrder();
+      else {
+        if (state.kitchen.items.filter((it) => !it.plating).length === 0) spawnKitchenBatchForOrder(false);
+        syncKitchenOrder();
+      }
+      updateKitchenUI();
+      if (state.connected && state.targetCode.length === 4) {
+        publishMessage({ t: "kitchen_start" }, state.targetCode);
+      }
+      startAnimLoop();
+      setTimeout(drawKitchenPadPreview, 0);
+    } else {
+      state.kitchen.active = false;
+      state.kitchen.items = [];
+      state.kitchen.heldId = null;
+      state.kitchen.knifeTrail = [];
+      state.kitchen.slashLines = [];
+      state.kitchen.serveBanner = null;
+      setKitchen3DActive(false);
+    }
     if (padHint) {
       padHint.textContent =
         tool === "smash"
@@ -4264,6 +5801,10 @@
           ? "Click or tap pad to chop sticker onto friend's screen!"
           : tool === "catcher"
           ? "Drag & fling ball toward edge! Move cursor to catch"
+          : tool === "kitchen"
+          ? (state.kitchen.mode === "cut"
+            ? "Swipe Knife on board to slice multiple times! Switch to ✋ Drag / Pass to plate or pass"
+            : "Drag cut veggies onto Plate, or drag & fling off screen edge to pass to friend!")
           : "Drag/aim on pad & release to shoot arrow across screens";
     }
   }
@@ -4367,6 +5908,35 @@
         c.ball.trail = [];
         c.dragSamples = [{ xNorm: pt.x, yNorm: pt.y, t: performance.now() }];
         drawCatcherPadPreview();
+      } else if (state.tool === "kitchen") {
+        const k = state.kitchen;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        let hit = null;
+        let bestDist = Infinity;
+        for (let i = k.items.length - 1; i >= 0; i--) {
+          const it = k.items[i];
+          if (it.plating) continue;
+          const d = Math.hypot(it.xNorm - pt.x, it.yNorm - pt.y);
+          if (d < 0.1 && d < bestDist) {
+            bestDist = d;
+            hit = it;
+          }
+        }
+        if (hit && k.mode === "toss") {
+          k.heldId = hit.id;
+          k.dragSource = "pad";
+          hit.held = true;
+          hit.xNorm = pt.x;
+          hit.yNorm = pt.y;
+          hit.vxNorm = 0;
+          hit.vyNorm = 0;
+          k.dragSamples = [{ xNorm: pt.x, yNorm: pt.y, t: performance.now() }];
+          drawKitchenPadPreview();
+        } else if (hit && k.mode === "cut") {
+          chopKitchenItem(hit, pt.x * w - 25, pt.y * h - 18, pt.x * w + 25, pt.y * h + 18, w, h);
+          drawKitchenPadPreview();
+        }
       }
     };
 
@@ -4389,6 +5959,32 @@
         c.dragSamples.push({ xNorm: pt.x, yNorm: pt.y, t: now });
         if (c.dragSamples.length > 6) c.dragSamples.shift();
         drawCatcherPadPreview();
+      } else if (state.tool === "kitchen") {
+        const k = state.kitchen;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        if (k.heldId !== null && k.dragSource === "pad") {
+          const item = k.items.find((it) => it.id === k.heldId);
+          if (item) {
+            item.xNorm = pt.x;
+            item.yNorm = pt.y;
+            k.dragSamples.push({ xNorm: pt.x, yNorm: pt.y, t: now });
+            if (k.dragSamples.length > 6) k.dragSamples.shift();
+            drawKitchenPadPreview();
+          }
+        } else if (k.mode === "cut" && state.padLast) {
+          k.knifeTrail.push({ x: pt.x * w, y: pt.y * h, alpha: 1 });
+          if (k.knifeTrail.length > 10) k.knifeTrail.shift();
+          for (let i = k.items.length - 1; i >= 0; i--) {
+            const it = k.items[i];
+            if (it.plating) continue;
+            if (Math.hypot(it.xNorm - pt.x, it.yNorm - pt.y) < 0.085) {
+              chopKitchenItem(it, state.padLast.x * w, state.padLast.y * h, pt.x * w, pt.y * h, w, h);
+            }
+          }
+          state.padLast = pt;
+          drawKitchenPadPreview();
+        }
       } else if (state.tool === "scratch" && state.padLast) {
         if (now - state.lastScratchSent < 35) return;
         const dist = Math.hypot(pt.x - state.padLast.x, pt.y - state.padLast.y);
@@ -4425,6 +6021,10 @@
       }
       if (state.catcher.held && state.catcher.dragSource === "pad") {
         releaseBallThrow(state.catcher.dragSamples);
+      }
+      if (state.kitchen.heldId !== null && state.kitchen.dragSource === "pad") {
+        releaseKitchenToss(state.kitchen.dragSamples);
+        drawKitchenPadPreview();
       }
       state.padDown = false;
       state.padLast = null;
@@ -4737,6 +6337,21 @@
     });
   }
 
+  if (kitchenCutBtn) {
+    kitchenCutBtn.addEventListener("click", () => setKitchenMode("cut"));
+  }
+  if (kitchenTossBtn) {
+    kitchenTossBtn.addEventListener("click", () => setKitchenMode("toss"));
+  }
+  if (kitchenResetBtn) {
+    kitchenResetBtn.addEventListener("click", () => {
+      state.kitchen.active = true;
+      pickNextKitchenOrder();
+      startAnimLoop();
+      drawKitchenPadPreview();
+    });
+  }
+
   // Track cursor for Catcher Glove & allow direct screen ball grab/fling
   const updateCatcherCursor = (clientX, clientY) => {
     state.catcher.cursorX = clientX;
@@ -4753,16 +6368,150 @@
     }
   };
 
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    if (len2 <= 0.0001) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  const updateKitchenCursor = (clientX, clientY) => {
+    const k = state.kitchen;
+    if (!k.active) return;
+    k.prevCursorX = k.cursorActive ? k.cursorX : clientX;
+    k.prevCursorY = k.cursorActive ? k.cursorY : clientY;
+    k.cursorX = clientX;
+    k.cursorY = clientY;
+    k.cursorActive = true;
+    const dx = k.cursorX - k.prevCursorX;
+    const dy = k.cursorY - k.prevCursorY;
+    if (Math.hypot(dx, dy) > 1.5) {
+      k.knifeAngle = Math.max(-1.25, Math.min(0.45, -0.65 + dx * 0.02));
+    }
+
+    const now = performance.now();
+    if (state.connected && state.targetCode.length === 4 && now - k.lastCursorSent > 70) {
+      k.lastCursorSent = now;
+      publishMessage({
+        t: "kitchen_cursor",
+        xNorm: Number((clientX / Math.max(1, window.innerWidth)).toFixed(4)),
+        yNorm: Number((clientY / Math.max(1, window.innerHeight)).toFixed(4)),
+        mode: k.mode
+      }, state.targetCode);
+    }
+
+    if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
+      if (k.mouseDown && k.mode === "cut" && k.heldId === null) {
+        k.knifeTrail.push({ x: clientX, y: clientY, alpha: 1 });
+        if (k.knifeTrail.length > 10) k.knifeTrail.shift();
+      }
+      const res = kitchen3D.handlePointerMove(clientX, clientY, k.items, k.mode);
+      if (res && res.action === "cut_hit" && res.item) {
+        chopKitchenItem(res.item, k.prevCursorX, k.prevCursorY, clientX, clientY, window.innerWidth, window.innerHeight, res.cutAngle, res.cutForce, res.pieceIndex);
+      } else if (res && res.action === "need_board" && res.item && now - (res.item.lastWarn || 0) > 1100) {
+        res.item.lastWarn = now;
+        addArcheryPopup(clientX, Math.max(48, clientY - 35), "Drag onto Wooden Board first!", "#0284c7");
+      }
+      startAnimLoop();
+      return;
+    }
+
+    if (k.heldId !== null && k.dragSource === "screen") {
+      const item = k.items.find((it) => it.id === k.heldId);
+      if (item) {
+        const nx = Math.max(0.01, Math.min(0.99, clientX / Math.max(1, window.innerWidth)));
+        const ny = Math.max(0.02, Math.min(0.96, clientY / Math.max(1, window.innerHeight)));
+        item.xNorm = nx;
+        item.yNorm = ny;
+        k.dragSamples.push({ xNorm: nx, yNorm: ny, t: now });
+        if (k.dragSamples.length > 6) k.dragSamples.shift();
+      }
+    } else if (k.mouseDown && k.mode === "cut") {
+      k.knifeTrail.push({ x: clientX, y: clientY, alpha: 1 });
+      if (k.knifeTrail.length > 10) k.knifeTrail.shift();
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      for (let i = k.items.length - 1; i >= 0; i--) {
+        const it = k.items[i];
+        if (it.plating) continue;
+        const ix = it.xNorm * w;
+        const iy = it.yNorm * h;
+        if (distToSegment(ix, iy, k.prevCursorX, k.prevCursorY, clientX, clientY) <= 30) {
+          chopKitchenItem(it, k.prevCursorX, k.prevCursorY, clientX, clientY, w, h);
+        }
+      }
+    }
+    startAnimLoop();
+  };
+
   window.addEventListener("pointermove", (e) => {
     updateCatcherCursor(e.clientX, e.clientY);
+    updateKitchenCursor(e.clientX, e.clientY);
   });
 
   window.addEventListener("pointerdown", (e) => {
+    if (e.target && e.target.closest("#prankPanel")) return;
+
+    if (state.kitchen.active) {
+      const k = state.kitchen;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (e.button === 2) return;
+      if (e.button === 0) {
+        k.mouseDown = true;
+        k.cursorX = e.clientX;
+        k.cursorY = e.clientY;
+        k.prevCursorX = e.clientX;
+        k.prevCursorY = e.clientY;
+        k.cursorActive = true;
+
+        if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
+          const res = kitchen3D.handlePointerDown(e.clientX, e.clientY, k.items, k.mode);
+          if (res && res.action === "drag_veg" && res.item) {
+            k.heldId = res.item.id;
+            k.dragSource = "screen";
+            res.item.held = true;
+          } else if (res && res.action === "cut_hit" && res.item) {
+            chopKitchenItem(res.item, e.clientX - 24, e.clientY - 18, e.clientX + 24, e.clientY + 18, w, h, res.cutAngle, res.cutForce, res.pieceIndex);
+          } else if (res && res.action === "need_board" && res.item) {
+            addArcheryPopup(e.clientX, Math.max(48, e.clientY - 35), "Drag onto Wooden Board first!", "#0284c7");
+          }
+          startAnimLoop();
+          return;
+        }
+
+        let hit = null;
+        let bestDist = Infinity;
+        for (let i = k.items.length - 1; i >= 0; i--) {
+          const it = k.items[i];
+          if (it.plating) continue;
+          const d = Math.hypot(e.clientX - it.xNorm * w, e.clientY - it.yNorm * h);
+          if (d <= 44 && d < bestDist) {
+            bestDist = d;
+            hit = it;
+          }
+        }
+        if (hit) {
+          if (k.mode === "toss") {
+            k.heldId = hit.id;
+            k.dragSource = "screen";
+            hit.held = true;
+            hit.vxNorm = 0;
+            hit.vyNorm = 0;
+            k.dragSamples = [{ xNorm: hit.xNorm, yNorm: hit.yNorm, t: performance.now() }];
+          } else {
+            chopKitchenItem(hit, e.clientX - 24, e.clientY - 18, e.clientX + 24, e.clientY + 18, w, h);
+          }
+        }
+      }
+    }
+
     const c = state.catcher;
     const isPaired = state.connected && state.targetCode.length === 4 && state.peers.size > 0;
     if (isPaired && c.role === "catcher") return;
     if (!c.ball || c.held) return;
-    if (e.target && e.target.closest("#prankPanel")) return;
     const bx = c.ball.xNorm * window.innerWidth;
     const by = c.ball.yNorm * window.innerHeight;
     if (Math.hypot(e.clientX - bx, e.clientY - by) <= 58) {
@@ -4778,6 +6527,59 @@
   window.addEventListener("pointerup", () => {
     if (state.catcher.held && state.catcher.dragSource === "screen") {
       releaseBallThrow(state.catcher.dragSamples);
+    }
+    state.kitchen.mouseDown = false;
+    if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
+      const res = kitchen3D.handlePointerUp(state.kitchen.items);
+      state.kitchen.heldId = null;
+      state.kitchen.dragSource = null;
+      if (res && res.action === "plate_veg" && res.item) {
+        const it = res.item;
+        if (!it.chopped || (it.cuts || 0) < 1) {
+          addArcheryPopup(window.innerWidth * 0.68, window.innerHeight * 0.55, "🔪 Cut on board first!", "#f59e0b");
+        } else if (!tryPlateChoppedItem(it)) {
+          addArcheryPopup(window.innerWidth * 0.68, window.innerHeight * 0.55, "Not in this recipe — pass to friend!", "#ea580c");
+        } else {
+          playSound("catch");
+          addArcheryPopup(window.innerWidth * 0.72, window.innerHeight * 0.52, `🍽️ ${KITCHEN_ING_INFO[it.kind].emoji} Plated!`, "#16a34a");
+        }
+      } else if (res && res.action === "toss_veg" && res.item) {
+        res.item.held = false;
+        res.item.thrownByMe = true;
+        res.item.fromFriend = false;
+        res.item.vxNorm = res.vxNorm;
+        res.item.vyNorm = res.vyNorm;
+        playSound("throw");
+      }
+      return;
+    }
+    if (state.kitchen.heldId !== null && state.kitchen.dragSource === "screen") {
+      const item = state.kitchen.items.find((it) => it.id === state.kitchen.heldId);
+      if (item && Math.hypot(item.xNorm - 0.74, item.yNorm - 0.85) < 0.14 && item.chopped && tryPlateChoppedItem(item)) {
+        state.kitchen.heldId = null;
+        state.kitchen.dragSource = null;
+        item.held = false;
+        playSound("catch");
+      } else {
+        releaseKitchenToss(state.kitchen.dragSamples);
+      }
+    }
+  });
+
+  window.addEventListener("contextmenu", (e) => {
+    if (!state.kitchen.active) return;
+    if (e.target && e.target.closest("#prankPanel")) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    for (let i = state.kitchen.items.length - 1; i >= 0; i--) {
+      const it = state.kitchen.items[i];
+      const ix = typeof it.screenX === "number" ? it.screenX : it.xNorm * w;
+      const iy = typeof it.screenY === "number" ? it.screenY : it.yNorm * h;
+      if (!it.plating && Math.hypot(e.clientX - ix, e.clientY - iy) <= 46) {
+        e.preventDefault();
+        instantTossKitchenItem(it);
+        return;
+      }
     }
   });
 
@@ -4964,6 +6766,14 @@
           { xNorm: 0.2, yNorm: 0.65, t: 0 },
           { xNorm: 0.2 + 0.022, yNorm: 0.65 - (0.012 + Math.random() * 0.014), t: 16 }
         ]);
+      } else if (state.tool === "kitchen") {
+        if (state.kitchen.items.filter((it) => !it.plating).length < 4) {
+          spawnKitchenIngredient();
+        } else {
+          pickNextKitchenOrder();
+        }
+        startAnimLoop();
+        drawKitchenPadPreview();
       } else {
         const rx2 = Number(Math.max(0.08, Math.min(0.92, rx + (Math.random() - 0.5) * 0.36)).toFixed(4));
         const ry2 = Number(Math.max(0.08, Math.min(0.92, ry + (Math.random() - 0.5) * 0.28)).toFixed(4));
