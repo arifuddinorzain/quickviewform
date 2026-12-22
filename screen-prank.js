@@ -62,6 +62,11 @@
   const catchStreakBadge = document.getElementById("prankCatchStreakBadge");
   const catchDropBadge = document.getElementById("prankCatchDropBadge");
   const newBallBtn = document.getElementById("prankNewBallBtn");
+  const stickerBar = document.getElementById("prankStickerBar");
+  const stickerThumb = document.getElementById("prankStickerThumb");
+  const stickerNameEl = document.getElementById("prankStickerName");
+  const stickerFileInput = document.getElementById("prankStickerFile");
+  const stickerResetBtn = document.getElementById("prankStickerResetBtn");
   const resultOverlay = document.getElementById("prankResultOverlay");
   const resultWordEl = document.getElementById("prankResultWord");
   const resultSubEl = document.getElementById("prankResultSub");
@@ -155,6 +160,12 @@
       active: false,
       settling: false,
       bodies: []
+    },
+    sticker: {
+      imgData: null,
+      name: "Good Job!",
+      chops: [],
+      imgCache: new Map()
     }
   };
 
@@ -471,6 +482,35 @@
         osc.connect(g).connect(ctx.destination);
         osc.start(now);
         osc.stop(now + 0.31);
+      } else if (type === "chop") {
+        // Punchy rubber-stamp chop thump + crisp slap
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.exponentialRampToValueAtTime(52, now + 0.11);
+        g.gain.setValueAtTime(0.32, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.14);
+
+        const bufSize = Math.floor(ctx.sampleRate * 0.06);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.018));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.value = 1800;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.22, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        noise.connect(bp).connect(ng).connect(ctx.destination);
+        noise.start(now);
       }
     } catch (_) {
       // Ignore audio restrictions
@@ -2892,6 +2932,240 @@
     });
   }
 
+  // =========================================================
+  // STICKER CHOP / STAMP PRANK (Default GOOD JOB + Custom Upload)
+  // =========================================================
+  function getStickerImage(imgData) {
+    if (!imgData) return null;
+    let img = state.sticker.imgCache.get(imgData);
+    if (!img) {
+      img = new Image();
+      img.src = imgData;
+      state.sticker.imgCache.set(imgData, img);
+    }
+    return img;
+  }
+
+  function drawGoodJobSticker(ctx, x, y, size, angle) {
+    const r = size * 0.48;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Die-cut white sticker backing with shadow
+    ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    const spikes = 16;
+    for (let i = 0; i < spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2;
+      const rad = i % 2 === 0 ? r * 1.1 : r * 0.96;
+      const px = Math.cos(a) * rad;
+      const py = Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+
+    // Vibrant gold/amber medal gradient fill
+    const grad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
+    grad.addColorStop(0, "#fde047");
+    grad.addColorStop(0.55, "#f59e0b");
+    grad.addColorStop(1, "#ea580c");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp inner dashed stamp ring
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.lineWidth = Math.max(1.5, size * 0.02);
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.77, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Thumbs-up + Stars + "GOOD JOB!"
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `${Math.round(size * 0.28)}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+    ctx.fillText("👍", 0, -r * 0.22);
+
+    ctx.font = `900 ${Math.round(size * 0.16)}px Inter, Arial, sans-serif`;
+    ctx.lineWidth = Math.max(2, size * 0.03);
+    ctx.strokeStyle = "#7c2d12";
+    ctx.strokeText("GOOD JOB!", 0, r * 0.28);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText("GOOD JOB!", 0, r * 0.28);
+
+    // Tiny sparkle stars
+    ctx.fillStyle = "#fef9c3";
+    ctx.font = `${Math.round(size * 0.11)}px sans-serif`;
+    ctx.fillText("★", -r * 0.44, -r * 0.26);
+    ctx.fillText("★", r * 0.44, -r * 0.26);
+
+    ctx.restore();
+  }
+
+  function drawStickerStamp(ctx, x, y, size, angle, imgData) {
+    if (!imgData) {
+      drawGoodJobSticker(ctx, x, y, size, angle);
+      return;
+    }
+    const img = getStickerImage(imgData);
+    if (!img || !img.complete || !img.naturalWidth) {
+      drawGoodJobSticker(ctx, x, y, size, angle);
+      return;
+    }
+
+    const ratio = img.naturalWidth / img.naturalHeight;
+    let dw = size;
+    let dh = size;
+    if (ratio > 1) dh = size / ratio;
+    else dw = size * ratio;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Die-cut white sticker card backing + shadow
+    const pad = Math.max(5, size * 0.06);
+    const rx = -dw * 0.5 - pad;
+    const ry = -dh * 0.5 - pad;
+    const rw = dw + pad * 2;
+    const rh = dh + pad * 2;
+    const rad = Math.min(14, size * 0.12);
+
+    ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(rx + rad, ry);
+    ctx.lineTo(rx + rw - rad, ry);
+    ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
+    ctx.lineTo(rx + rw, ry + rh - rad);
+    ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
+    ctx.lineTo(rx + rad, ry + rh);
+    ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
+    ctx.lineTo(rx, ry + rad);
+    ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+    ctx.restore();
+  }
+
+  function applyStickerChopEffect(nx, ny, size, angle, imgData) {
+    resizeOverlay();
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const x = nx * w;
+    const y = ny * h;
+    const finalSize = size || 126;
+    const finalAngle = angle !== undefined ? angle : (Math.random() - 0.5) * 0.44;
+
+    if (imgData) {
+      const img = getStickerImage(imgData);
+      if (img && !img.complete) {
+        img.onload = () => {
+          state.sticker.chops.push({
+            x,
+            y,
+            size: finalSize,
+            angle: finalAngle,
+            imgData,
+            frame: 0,
+            stamped: false
+          });
+          startAnimLoop();
+        };
+        return;
+      }
+    }
+
+    state.sticker.chops.push({
+      x,
+      y,
+      size: finalSize,
+      angle: finalAngle,
+      imgData: imgData || null,
+      frame: 0,
+      stamped: false
+    });
+    startAnimLoop();
+  }
+
+  function updateAndDrawStickerChops(ctx) {
+    const chops = state.sticker.chops;
+    for (let i = chops.length - 1; i >= 0; i--) {
+      const ch = chops[i];
+      ch.frame += 1;
+
+      if (ch.frame <= 7) {
+        // Slamming down from above!
+        const t = ch.frame / 7;
+        const ease = t * t * t;
+        const scale = 2.6 - ease * 1.7; // 2.6 -> 0.9
+        const liftY = (1 - ease) * -90;
+        const tilt = ch.angle * ease + (1 - ease) * -0.45;
+        ctx.save();
+        ctx.globalAlpha = 0.35 + ease * 0.65;
+        ctx.translate(ch.x, ch.y + liftY);
+        ctx.scale(scale, scale);
+        drawStickerStamp(ctx, 0, 0, ch.size, tilt, ch.imgData);
+        ctx.restore();
+      } else {
+        if (!ch.stamped) {
+          ch.stamped = true;
+          // Stamp permanently onto decalCtx on chop impact!
+          drawStickerStamp(decalCtx, ch.x, ch.y, ch.size, ch.angle, ch.imgData);
+          state.flashes.push({ x: ch.x, y: ch.y, r: ch.size * 0.25, maxR: ch.size * 1.05, alpha: 0.9 });
+          for (let s = 0; s < 14; s++) {
+            const ang = (s / 14) * Math.PI * 2 + Math.random() * 0.3;
+            const spd = 3.5 + Math.random() * 6.5;
+            state.particles.push({
+              x: ch.x,
+              y: ch.y,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 1.5,
+              size: 2.5 + Math.random() * 2.5,
+              alpha: 0.98,
+              kind: "spark"
+            });
+          }
+          document.body.classList.remove("prank-shake");
+          void document.body.offsetWidth;
+          document.body.classList.add("prank-shake");
+          setTimeout(() => document.body.classList.remove("prank-shake"), 220);
+          playSound("chop");
+        }
+
+        // Brief squash-recoil pop after landing
+        const post = ch.frame - 7;
+        if (post <= 8) {
+          const bounce = 1 + Math.sin((post / 8) * Math.PI) * 0.14;
+          ctx.save();
+          ctx.translate(ch.x, ch.y);
+          ctx.scale(bounce, 2 - bounce);
+          drawStickerStamp(ctx, 0, 0, ch.size, ch.angle, ch.imgData);
+          ctx.restore();
+        } else {
+          chops.splice(i, 1);
+        }
+      }
+    }
+  }
+
   function clearScreenEffects() {
     resizeOverlay();
     decalCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -2908,6 +3182,7 @@
     state.catcher.ball = null;
     state.catcher.held = false;
     state.catcher.rally = 0;
+    state.sticker.chops = [];
     restoreGravityElements();
     updateArcheryUI();
     updateCatcherUI();
@@ -3098,6 +3373,9 @@
       // Website Gravity Fall physics
       updateGravityBodies(w, h);
 
+      // Sticker Chop animation
+      updateAndDrawStickerChops(overlayCtx);
+
       const archeryBusy =
         state.archery.active ||
         state.archery.arrows.length > 0 ||
@@ -3107,8 +3385,9 @@
 
       const catcherBusy = state.catcher.active || !!state.catcher.ball;
       const gravityBusy = state.gravity.active && state.gravity.settling;
+      const stickerBusy = state.sticker.chops.length > 0;
 
-      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy || gravityBusy) {
+      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy || gravityBusy || stickerBusy) {
         requestAnimationFrame(tick);
       } else {
         state.animating = false;
@@ -3162,6 +3441,8 @@
       padCtx.textAlign = "center";
       padCtx.fillText("🍂 Gravity Dropped!", w * 0.5, h * 0.5);
       padCtx.restore();
+    } else if (msg.t === "sticker") {
+      drawStickerStamp(padCtx, msg.x * w, msg.y * h, 30, msg.angle || 0, msg.imgData);
     } else if (msg.t === "clear") {
       padCtx.clearRect(0, 0, w, h);
     }
@@ -3470,6 +3751,7 @@
     else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
     else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
     else if (msg.t === "fall") triggerGravityFall(msg.x, msg.y, msg.seed);
+    else if (msg.t === "sticker") applyStickerChopEffect(msg.x, msg.y, msg.size, msg.angle, msg.imgData);
     else if (msg.t === "arrow") spawnIncomingArrow(msg);
     else if (msg.t === "catcher_start") {
       state.catcher.role = "catcher";
@@ -3739,6 +4021,9 @@
     if (catcherBar) {
       catcherBar.hidden = tool !== "catcher";
     }
+    if (stickerBar) {
+      stickerBar.hidden = tool !== "sticker";
+    }
     if (tool === "archery") {
       state.archery.active = true;
       state.archery.myX = getDefaultArcherX();
@@ -3786,6 +4071,8 @@
           ? "Drag stickman above to desktop, or click pad"
           : tool === "fall"
           ? "Click pad to drop all elements on friend's website!"
+          : tool === "sticker"
+          ? "Click or tap pad to chop sticker onto friend's screen!"
           : tool === "catcher"
           ? "Drag & fling ball toward edge! Move cursor to catch"
           : "Drag/aim on pad & release to shoot arrow across screens";
@@ -3810,6 +4097,7 @@
       else if (payload.t === "scratch") applyScratchEffect(payload.x1, payload.y1, payload.x2, payload.y2, payload.seed);
       else if (payload.t === "stickman") spawnStickman(payload.x, payload.y, payload.seed);
       else if (payload.t === "fall") triggerGravityFall(payload.x, payload.y, payload.seed);
+      else if (payload.t === "sticker") applyStickerChopEffect(payload.x, payload.y, payload.size, payload.angle, payload.imgData);
     }
   }
 
@@ -3862,6 +4150,15 @@
         sendAttack({ t: "stickman", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
       } else if (state.tool === "fall") {
         sendAttack({ t: "fall", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
+      } else if (state.tool === "sticker") {
+        sendAttack({
+          t: "sticker",
+          x: pt.x,
+          y: pt.y,
+          size: 128,
+          angle: Number(((Math.random() - 0.5) * 0.42).toFixed(3)),
+          imgData: state.sticker.imgData
+        });
       } else if (state.tool === "archery") {
         state.archery.drawing = true;
         aimArcheryFromPad(pt);
@@ -4312,6 +4609,52 @@
     }
   });
 
+  if (stickerFileInput) {
+    stickerFileInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 148;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const cw = Math.max(1, Math.round(img.width * scale));
+          const ch = Math.max(1, Math.round(img.height * scale));
+          const c = document.createElement("canvas");
+          c.width = cw;
+          c.height = ch;
+          const cctx = c.getContext("2d");
+          cctx.drawImage(img, 0, 0, cw, ch);
+          const dataUrl = c.toDataURL("image/png");
+          state.sticker.imgData = dataUrl;
+          state.sticker.name = file.name;
+          getStickerImage(dataUrl);
+          if (stickerThumb) {
+            stickerThumb.innerHTML = "";
+            const thumbImg = document.createElement("img");
+            thumbImg.src = dataUrl;
+            thumbImg.alt = file.name;
+            stickerThumb.appendChild(thumbImg);
+          }
+          if (stickerNameEl) stickerNameEl.textContent = file.name;
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+      e.target.value = "";
+    });
+  }
+
+  if (stickerResetBtn) {
+    stickerResetBtn.addEventListener("click", () => {
+      state.sticker.imgData = null;
+      state.sticker.name = "Good Job!";
+      if (stickerThumb) stickerThumb.textContent = "👍";
+      if (stickerNameEl) stickerNameEl.textContent = "Good Job!";
+    });
+  }
+
   if (randomHitBtn) {
     randomHitBtn.addEventListener("click", () => {
       const rx = Number((0.15 + Math.random() * 0.7).toFixed(4));
@@ -4336,6 +4679,15 @@
         }
       } else if (state.tool === "fall") {
         sendAttack({ t: "fall", x: rx, y: ry, seed: Math.floor(Math.random() * 1e9) });
+      } else if (state.tool === "sticker") {
+        sendAttack({
+          t: "sticker",
+          x: rx,
+          y: ry,
+          size: 128,
+          angle: Number(((Math.random() - 0.5) * 0.42).toFixed(3)),
+          imgData: state.sticker.imgData
+        });
       } else if (state.tool === "archery") {
         const isRight = state.archery.myX <= 0.5;
         state.archery.aimAngle = isRight ? -(0.3 + Math.random() * 0.45) : -(Math.PI - (0.3 + Math.random() * 0.45));

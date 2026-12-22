@@ -2892,6 +2892,83 @@ body.prank-shake {
     background: #f1f5f9;
 }
 
+.prank-sticker-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+
+.prank-sticker-bar[hidden] {
+    display: none;
+}
+
+.prank-sticker-preview-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.prank-sticker-thumb {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    object-fit: contain;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.prank-sticker-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.prank-sticker-name {
+    font-size: 11px;
+    font-weight: 700;
+    color: #334155;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.prank-sticker-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.prank-sticker-upload {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: #172033;
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.prank-sticker-upload:hover {
+    background: #2b3850;
+}
+
 .prank-stickman-handle {
     display: flex;
     align-items: center;
@@ -3219,6 +3296,7 @@ body.prank-shake {
                         <button type="button" class="prank-tool-btn" data-prank-tool="scratch" data-prank-cat="Prank">🐾 Scratch</button>
                         <button type="button" class="prank-tool-btn" data-prank-tool="stickman" data-prank-cat="Prank">🕺 Stickman</button>
                         <button type="button" class="prank-tool-btn" data-prank-tool="fall" data-prank-cat="Prank">🍂 Fall</button>
+                        <button type="button" class="prank-tool-btn" data-prank-tool="sticker" data-prank-cat="Prank">🏷️ Sticker</button>
                     </div>
                 </div>
                 <div class="prank-menu-group">
@@ -3228,6 +3306,18 @@ body.prank-shake {
                         <button type="button" class="prank-tool-btn" data-prank-tool="catcher" data-prank-cat="Game">⚾ Catcher</button>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <div class="prank-sticker-bar" id="prankStickerBar" hidden>
+            <div class="prank-sticker-preview-wrap">
+                <div class="prank-sticker-thumb" id="prankStickerThumb">👍</div>
+                <span class="prank-sticker-name" id="prankStickerName">Good Job!</span>
+            </div>
+            <div class="prank-sticker-actions">
+                <label for="prankStickerFile" class="prank-sticker-upload">📁 Upload</label>
+                <input type="file" id="prankStickerFile" accept="image/*" hidden>
+                <button type="button" class="prank-archery-btn" id="prankStickerResetBtn" title="Reset to Good Job sticker">👍</button>
             </div>
         </div>
 
@@ -9427,8 +9517,8 @@ convertUnit();
 
 </script>
 
-<script src="./webgl-fluid.js?v=20261222g"></script>
-<script src="./screen-prank.js?v=20261222g"></script>
+<script src="./webgl-fluid.js?v=20261222h"></script>
+<script src="./screen-prank.js?v=20261222h"></script>
 
 <script>
 (function () {
