@@ -195,8 +195,6 @@
       knifeAngle: -0.65,
       knifeTrail: [],
       slashLines: [],
-      friendCursor: { active: false, xNorm: 0.5, yNorm: 0.5, mode: "cut", lastSeen: 0 },
-      lastCursorSent: 0,
       lastSpawnTime: 0,
       nextItemId: 1,
       serveBanner: null
@@ -4104,7 +4102,29 @@
     const botY = h - 24;
 
     if (using3D) {
-      kitchen3D.updateAndRender(k.items, k.order, k.mode, k.friendCursor);
+      kitchen3D.updateAndRender(k.items, k.order, k.mode);
+
+      // Edge Pass-to-Other-Kitchen indicators when dragging an ingredient
+      if (k.heldId !== null) {
+        ctx.save();
+        ctx.fillStyle = "rgba(234, 88, 12, 0.14)";
+        ctx.strokeStyle = "rgba(234, 88, 12, 0.65)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 5]);
+        ctx.fillRect(0, h * 0.2, 74, h * 0.55);
+        ctx.strokeRect(2, h * 0.2, 72, h * 0.55);
+        ctx.fillRect(w - 74, h * 0.2, 74, h * 0.55);
+        ctx.strokeRect(w - 74, h * 0.2, 72, h * 0.55);
+        ctx.setLineDash([]);
+        ctx.font = "800 10px Inter, sans-serif";
+        ctx.fillStyle = "#ea580c";
+        ctx.textAlign = "center";
+        ctx.fillText("← PASS", 38, h * 0.46);
+        ctx.fillText("FRIEND", 38, h * 0.46 + 13);
+        ctx.fillText("PASS →", w - 38, h * 0.46);
+        ctx.fillText("FRIEND", w - 38, h * 0.46 + 13);
+        ctx.restore();
+      }
 
       // Project crisp HUD tags beneath each 3D ingredient mesh
       for (let i = 0; i < k.items.length; i++) {
@@ -5460,17 +5480,8 @@
       startAnimLoop();
     } else if (msg.t === "kitchen_toss") {
       spawnIncomingKitchenToss(msg);
-    } else if (msg.t === "kitchen_cursor") {
-      state.kitchen.friendCursor = {
-        active: true,
-        xNorm: typeof msg.xNorm === "number" ? msg.xNorm : 0.5,
-        yNorm: typeof msg.yNorm === "number" ? msg.yNorm : 0.5,
-        mode: msg.mode === "toss" ? "toss" : "cut",
-        lastSeen: performance.now()
-      };
-      if (state.kitchen.active) startAnimLoop();
     } else if (msg.t === "kitchen_served") {
-      addArcheryPopup(window.innerWidth * 0.5, 84, `🎉 Friend Served ${msg.icon || "🍽️"} ${msg.name || "Dish"}!`, "#16a34a");
+      addArcheryPopup(window.innerWidth * 0.5, 84, `🎉 Friend's Kitchen served ${msg.icon || "🍽️"} ${msg.name || "Dish"}!`, "#16a34a");
       playSound("serve");
       startAnimLoop();
     }
@@ -6392,15 +6403,6 @@
     }
 
     const now = performance.now();
-    if (state.connected && state.targetCode.length === 4 && now - k.lastCursorSent > 70) {
-      k.lastCursorSent = now;
-      publishMessage({
-        t: "kitchen_cursor",
-        xNorm: Number((clientX / Math.max(1, window.innerWidth)).toFixed(4)),
-        yNorm: Number((clientY / Math.max(1, window.innerHeight)).toFixed(4)),
-        mode: k.mode
-      }, state.targetCode);
-    }
 
     if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
       if (k.mouseDown && k.mode === "cut" && k.heldId === null) {

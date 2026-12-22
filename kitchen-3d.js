@@ -328,7 +328,6 @@
       this.draggedVegId = null;
       this.dragVegOffset = new THREE.Vector3();
       this.dragSamples = [];
-      this.friendKnifeGroup = null;
     }
 
     init() {
@@ -362,7 +361,6 @@
       this.buildTexturesAndMaterials();
       this.buildEnvironment();
       this.buildKnife();
-      this.buildFriendGhostKnife();
 
       this.initialized = true;
       return true;
@@ -557,12 +555,6 @@
       this.knifeGroup = this.buildChefKnifeModel(false);
       this.knifeGroup.position.copy(this.knifeTargetPos);
       this.scene.add(this.knifeGroup);
-    }
-
-    buildFriendGhostKnife() {
-      this.friendKnifeGroup = this.buildChefKnifeModel(true);
-      this.friendKnifeGroup.visible = false;
-      this.scene.add(this.friendKnifeGroup);
     }
 
     buildVegMesh(kind) {
@@ -1103,7 +1095,7 @@
       }
     }
 
-    updateAndRender(items, order, mode, friendCursor) {
+    updateAndRender(items, order, mode) {
       if (!this.initialized || !this.active) return;
 
       this.syncItems(items, order, mode);
@@ -1133,16 +1125,6 @@
         this.knifeGroup.rotation.y += (targetYaw - this.knifeGroup.rotation.y) * 0.25;
         this.knifeGroup.rotation.z = 0.08 - chopPitch;
         this.knifePrevPos.copy(this.knifeTargetPos);
-      }
-
-      // Friend ghost knife in 3D space
-      if (this.friendKnifeGroup) {
-        const showFriend = !!(friendCursor && friendCursor.active && performance.now() - friendCursor.lastSeen < 8000);
-        this.friendKnifeGroup.visible = showFriend;
-        if (showFriend) {
-          const fp = this.normToWorld(friendCursor.xNorm, friendCursor.yNorm, true);
-          this.friendKnifeGroup.position.set(fp.x, BOARD_TOP_Y + 0.72, fp.z);
-        }
       }
 
       // 3D particles physics & cleanup
