@@ -65,6 +65,7 @@
   const stickerBar = document.getElementById("prankStickerBar");
   const stickerThumb = document.getElementById("prankStickerThumb");
   const stickerNameEl = document.getElementById("prankStickerName");
+  const stickerUploadBtn = document.getElementById("prankStickerUploadBtn");
   const stickerFileInput = document.getElementById("prankStickerFile");
   const stickerResetBtn = document.getElementById("prankStickerResetBtn");
   const resultOverlay = document.getElementById("prankResultOverlay");
@@ -4270,7 +4271,7 @@
 
   const startPanelDrag = (e) => {
     if (e.button !== undefined && e.button !== 0) return;
-    if (e.target && e.target.closest("button, input, canvas, .prank-stickman-handle, .prank-lobby-list, a")) {
+    if (e.target && e.target.closest("button, input, label, select, textarea, canvas, .prank-stickman-handle, .prank-lobby-list, .prank-sticker-upload, a")) {
       return;
     }
     if (e.cancelable) e.preventDefault();
@@ -4609,6 +4610,13 @@
     }
   });
 
+  if (stickerUploadBtn && stickerFileInput) {
+    stickerUploadBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      stickerFileInput.click();
+    });
+  }
+
   if (stickerFileInput) {
     stickerFileInput.addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
@@ -4618,15 +4626,20 @@
         const img = new Image();
         img.onload = () => {
           const maxDim = 148;
-          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const cw = Math.max(1, Math.round(img.width * scale));
-          const ch = Math.max(1, Math.round(img.height * scale));
+          const natW = img.naturalWidth || img.width || maxDim;
+          const natH = img.naturalHeight || img.height || maxDim;
+          const scale = Math.min(1, maxDim / Math.max(natW, natH));
+          const cw = Math.max(1, Math.round(natW * scale));
+          const ch = Math.max(1, Math.round(natH * scale));
           const c = document.createElement("canvas");
           c.width = cw;
           c.height = ch;
           const cctx = c.getContext("2d");
           cctx.drawImage(img, 0, 0, cw, ch);
-          const dataUrl = c.toDataURL("image/png");
+          let dataUrl = c.toDataURL("image/webp", 0.85);
+          if (!dataUrl || !dataUrl.startsWith("data:image/webp")) {
+            dataUrl = c.toDataURL("image/png");
+          }
           state.sticker.imgData = dataUrl;
           state.sticker.name = file.name;
           getStickerImage(dataUrl);
@@ -4639,10 +4652,18 @@
           }
           if (stickerNameEl) stickerNameEl.textContent = file.name;
         };
+        img.onerror = () => {
+          if (stickerNameEl) stickerNameEl.textContent = "Unsupported image";
+        };
         img.src = reader.result;
       };
+      reader.onerror = () => {
+        if (stickerNameEl) stickerNameEl.textContent = "Failed to read file";
+      };
+      reader.onloadend = () => {
+        stickerFileInput.value = "";
+      };
       reader.readAsDataURL(file);
-      e.target.value = "";
     });
   }
 

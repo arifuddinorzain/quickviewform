@@ -2957,6 +2957,7 @@ body.prank-shake {
     align-items: center;
     gap: 4px;
     padding: 4px 9px;
+    border: none;
     border-radius: 7px;
     background: #172033;
     color: #ffffff;
@@ -3315,8 +3316,8 @@ body.prank-shake {
                 <span class="prank-sticker-name" id="prankStickerName">Good Job!</span>
             </div>
             <div class="prank-sticker-actions">
-                <label for="prankStickerFile" class="prank-sticker-upload">📁 Upload</label>
-                <input type="file" id="prankStickerFile" accept="image/*" hidden>
+                <button type="button" class="prank-sticker-upload" id="prankStickerUploadBtn">📁 Upload</button>
+                <input type="file" id="prankStickerFile" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;" tabindex="-1">
                 <button type="button" class="prank-archery-btn" id="prankStickerResetBtn" title="Reset to Good Job sticker">👍</button>
             </div>
         </div>
@@ -9518,7 +9519,7 @@ convertUnit();
 </script>
 
 <script src="./webgl-fluid.js?v=20261222h"></script>
-<script src="./screen-prank.js?v=20261222h"></script>
+<script src="./screen-prank.js?v=20261222i"></script>
 
 <script>
 (function () {
