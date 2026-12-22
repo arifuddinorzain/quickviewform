@@ -3232,7 +3232,7 @@
       bobPhase: Math.random() * Math.PI * 2,
       cuts: 0,
       targetCuts: 3,
-      maxCuts: 6,
+      maxCuts: 5,
       lastCutAt: 0,
       chopped: !!o.chopped,
       plating: false,
@@ -3309,20 +3309,21 @@
         item.plating = true;
         item.thrownByMe = false;
         item.targetSlot = i;
+        item.plateFrames = 0;
         return true;
       }
     }
     return false;
   }
 
-  function chopKitchenItem(item, sx1, sy1, sx2, sy2, w, h, cutAngleOverride, cutForceOverride, hitPieceIndex) {
+  function chopKitchenItem(item, sx1, sy1, sx2, sy2, w, h, cutAngleOverride, cutForceOverride, hitPieceIndex, slashStart, slashEnd) {
     if (!item || item.plating) return false;
     const now = performance.now();
-    if (now - (item.lastCutAt || 0) < 200) return false;
+    if (now - (item.lastCutAt || 0) < 120) return false;
 
     const needed = isIngredientNeededForMe(item.kind);
     const reqCuts = item.targetCuts || 3;
-    const maxCuts = needed ? reqCuts : (item.maxCuts || 6);
+    const maxCuts = item.maxCuts || 5;
     const curCuts = item.cuts || 0;
     if (curCuts >= maxCuts) return false;
 
@@ -3342,13 +3343,23 @@
     item.cutForce = typeof cutForceOverride === "number" ? cutForceOverride : 1.15;
     item.cutPieceIndex = typeof hitPieceIndex === "number" ? hitPieceIndex : -1;
 
-    k.slashLines.push({
-      x1: ix - Math.cos(ang) * 44,
-      y1: iy - Math.sin(ang) * 44,
-      x2: ix + Math.cos(ang) * 44,
-      y2: iy + Math.sin(ang) * 44,
-      alpha: 1
-    });
+    if (slashStart && slashEnd) {
+      k.slashLines.push({
+        x1: slashStart.x,
+        y1: slashStart.y,
+        x2: slashEnd.x,
+        y2: slashEnd.y,
+        alpha: 1
+      });
+    } else {
+      k.slashLines.push({
+        x1: ix - Math.cos(ang) * 44,
+        y1: iy - Math.sin(ang) * 44,
+        x2: ix + Math.cos(ang) * 44,
+        y2: iy + Math.sin(ang) * 44,
+        alpha: 1
+      });
+    }
 
     if (!kitchen3D || !kitchen3D.initialized) {
       for (let i = 0; i < 10; i++) {
@@ -3372,8 +3383,10 @@
     if (needed) {
       if (item.cuts < reqCuts) {
         addArcheryPopup(ix, Math.max(48, iy - 38), `🔪 Slice ${item.cuts}/${reqCuts}!`, "#16a34a");
+      } else if (item.cuts < maxCuts) {
+        addArcheryPopup(ix, Math.max(48, iy - 38), `✨ Slice ${item.cuts}/${maxCuts}! Ready`, "#16a34a");
       } else {
-        addArcheryPopup(ix, Math.max(48, iy - 38), `✨ ${info.emoji} Ready! Drag to Plate`, "#16a34a");
+        addArcheryPopup(ix, Math.max(48, iy - 38), `✨ 5/5 Slices! Drag to Plate`, "#16a34a");
       }
     } else {
       addArcheryPopup(ix, Math.max(48, iy - 38), `🔪 Cut ${info.emoji} x${item.cuts} • Drag to Pass`, "#f59e0b");
@@ -3450,7 +3463,7 @@
       bobPhase: Math.random() * Math.PI * 2,
       cuts: msg.chopped ? 3 : 0,
       targetCuts: 3,
-      maxCuts: 6,
+      maxCuts: 5,
       lastCutAt: 0,
       chopped: !!msg.chopped,
       plating: false,
@@ -3501,10 +3514,19 @@
       if (it.held) continue;
 
       if (it.plating) {
-        it.xNorm += (plateX - it.xNorm) * 0.18;
-        it.yNorm += (plateY - it.yNorm) * 0.18;
-        it.rot *= 0.85;
-        if (Math.hypot((plateX - it.xNorm) * w, (plateY - it.yNorm) * h) < 16) {
+        it.plateFrames = (it.plateFrames || 0) + 1;
+        const using3D = !!(kitchen3D && kitchen3D.initialized && kitchen3D.active);
+        let arrived = false;
+        if (using3D) {
+          arrived = it.plateFrames >= 14;
+        } else {
+          it.xNorm += (plateX - it.xNorm) * 0.18;
+          it.yNorm += (plateY - it.yNorm) * 0.18;
+          it.rot *= 0.85;
+          arrived = Math.hypot((plateX - it.xNorm) * w, (plateY - it.yNorm) * h) < 16;
+        }
+        if (arrived) {
+          if (using3D) kitchen3D.lockPlatedItem(it.id);
           if (k.order && typeof it.targetSlot === "number" && !k.order.done[it.targetSlot]) {
             k.order.done[it.targetSlot] = true;
             playSound("catch");
@@ -4229,28 +4251,18 @@
       ctx.restore();
     }
 
-    // 3. Bottom Task Order Chit (compact when 3D Serving Plate is visible on counter!)
-    const stationW = using3D ? Math.min(w - 28, 340) : Math.min(w - 28, 430);
-    const stationH = 74;
-    const sx = (w - stationW) * 0.5;
-    const sy = h - stationH - 12;
-
-    ctx.save();
-    ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
-    ctx.fillStyle = "rgba(255, 252, 245, 0.94)";
-    ctx.strokeStyle = "#b45309";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(sx, sy, stationW, stationH, 16);
-    ctx.fill();
-    ctx.stroke();
-    ctx.shadowColor = "transparent";
+    // 3. Bottom Crumpled Paper Customer Order Note
+    const reqs = (k.order && k.order.reqs) ? k.order.reqs : [];
+    const noteW = 228;
+    const rowH = 22;
+    const noteH = Math.max(92, 44 + reqs.length * rowH + 22);
+    const nx = (w - noteW) * 0.5;
+    const ny = h - noteH - 12;
 
     if (!using3D) {
-      const plateCx = sx + stationW - 50;
-      const plateCy = sy + stationH * 0.52;
+      ctx.save();
+      const plateCx = nx + noteW + 52;
+      const plateCy = ny + noteH * 0.56;
       ctx.fillStyle = "#ffffff";
       ctx.strokeStyle = "#94a3b8";
       ctx.lineWidth = 1.6;
@@ -4258,41 +4270,210 @@
       ctx.ellipse(plateCx, plateCy, 35, 24, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     }
 
     if (k.order) {
+      ctx.save();
+      const cx = nx + noteW * 0.5;
+      const cy = ny + noteH * 0.5;
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.024);
+
+      const hw = noteW * 0.5;
+      const hh = noteH * 0.5;
+      // Uneven crinkled polygon vertices (left, top, right, bottom)
+      const poly = [
+        [-hw + 2, -hh + 3],
+        [-hw * 0.58, -hh - 2],
+        [-hw * 0.16, -hh + 2],
+        [hw * 0.28, -hh - 2.5],
+        [hw * 0.72, -hh + 1.5],
+        [hw - 2, -hh + 3],
+        [hw + 2.5, -hh * 0.42],
+        [hw - 2, hh * 0.08],
+        [hw + 2, hh * 0.55],
+        [hw - 3, hh - 2],
+        [hw * 0.62, hh + 2.5],
+        [hw * 0.18, hh - 2],
+        [-hw * 0.32, hh + 2],
+        [-hw * 0.74, hh - 1.5],
+        [-hw + 1, hh - 3],
+        [-hw - 2.5, hh * 0.45],
+        [-hw + 1.5, -hh * 0.12]
+      ];
+
+      const traceCrinkledPaper = () => {
+        ctx.beginPath();
+        poly.forEach((pt, i) => {
+          if (i === 0) ctx.moveTo(pt[0], pt[1]);
+          else ctx.lineTo(pt[0], pt[1]);
+        });
+        ctx.closePath();
+      };
+
+      // Paper drop shadow
+      ctx.shadowColor = "rgba(15, 23, 42, 0.34)";
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetX = 2;
+      ctx.shadowOffsetY = 6;
+      const paperGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+      paperGrad.addColorStop(0, "#fffdf6");
+      paperGrad.addColorStop(0.45, "#f7eed8");
+      paperGrad.addColorStop(1, "#ebe0c4");
+      ctx.fillStyle = paperGrad;
+      traceCrinkledPaper();
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+
+      // Inner crumple creases & ruled notepad lines clipped to paper
+      ctx.save();
+      traceCrinkledPaper();
+      ctx.clip();
+
+      // Crumple shade facets
+      const facets = [
+        [[-hw, -hh], [-hw * 0.16, -hh + 2], [-hw * 0.34, -hh * 0.05], "rgba(140, 108, 62, 0.075)"],
+        [[hw * 0.28, -hh - 2.5], [hw, -hh], [hw * 0.36, hh * 0.1], "rgba(140, 108, 62, 0.09)"],
+        [[-hw * 0.34, -hh * 0.05], [hw * 0.36, hh * 0.1], [-hw * 0.12, hh], "rgba(255, 255, 255, 0.45)"],
+        [[hw * 0.36, hh * 0.1], [hw, hh], [hw * 0.18, hh - 2], "rgba(120, 88, 46, 0.11)"],
+        [[-hw, hh], [-hw * 0.34, -hh * 0.05], [-hw * 0.32, hh + 2], "rgba(130, 96, 52, 0.06)"]
+      ];
+      facets.forEach((f) => {
+        ctx.fillStyle = f[3];
+        ctx.beginPath();
+        ctx.moveTo(f[0][0], f[0][1]);
+        ctx.lineTo(f[1][0], f[1][1]);
+        ctx.lineTo(f[2][0], f[2][1]);
+        ctx.closePath();
+        ctx.fill();
+      });
+
+      // Sharp fold crease lines
+      const creases = [
+        [[-hw * 0.58, -hh], [-hw * 0.28, hh]],
+        [[hw * 0.34, -hh], [hw * 0.18, hh]],
+        [[-hw, -hh * 0.18], [hw, hh * 0.22]],
+        [[-hw, hh * 0.44], [hw * 0.6, -hh * 0.35]]
+      ];
+      creases.forEach((cr) => {
+        ctx.strokeStyle = "rgba(138, 106, 62, 0.15)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(cr[0][0], cr[0][1]);
+        ctx.lineTo(cr[1][0], cr[1][1]);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cr[0][0] + 1, cr[0][1] + 1);
+        ctx.lineTo(cr[1][0] + 1, cr[1][1] + 1);
+        ctx.stroke();
+      });
+
+      // Faint ruled notepad lines
+      ctx.strokeStyle = "rgba(100, 116, 139, 0.16)";
+      ctx.lineWidth = 1;
+      for (let ry = -hh + 36; ry < hh - 14; ry += rowH) {
+        ctx.beginPath();
+        ctx.moveTo(-hw + 8, ry);
+        ctx.lineTo(hw - 8, ry);
+        ctx.stroke();
+      }
+      // Faint red margin line
+      ctx.strokeStyle = "rgba(239, 68, 68, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(-hw + 22, -hh + 6);
+      ctx.lineTo(-hw + 22, hh - 6);
+      ctx.stroke();
+      ctx.restore();
+
+      // Crinkled edge outline
+      ctx.strokeStyle = "#b8a37e";
+      ctx.lineWidth = 1.5;
+      traceCrinkledPaper();
+      ctx.stroke();
+
+      // Small masking tape piece on top edge
+      ctx.save();
+      ctx.translate(0, -hh + 1);
+      ctx.rotate(0.05);
+      ctx.fillStyle = "rgba(253, 224, 130, 0.72)";
+      ctx.strokeStyle = "rgba(180, 130, 50, 0.28)";
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(-20, -6, 40, 11);
+      ctx.strokeRect(-20, -6, 40, 11);
+      ctx.restore();
+
+      // Order header
       ctx.textAlign = "left";
-      ctx.font = "800 12.5px Inter, sans-serif";
-      ctx.fillStyle = "#172033";
-      ctx.fillText(`${k.order.icon} Task: ${k.order.name}`, sx + 14, sy + 20);
+      ctx.font = "800 8.5px Inter, sans-serif";
+      ctx.fillStyle = "#b45309";
+      ctx.fillText("CUSTOMER ORDER", -hw + 28, -hh + 17);
 
-      ctx.font = "700 10px Inter, sans-serif";
-      ctx.fillStyle = "#64748b";
-      const rightSummary = k.friendOrder
-        ? `Friend: ${k.friendOrder.icon} ${k.friendOrder.doneCount || 0}/${k.friendOrder.total || 3}`
-        : `Served: ${k.served} • ${k.mode === "cut" ? "🔪 Swipe Knife on Board" : "✋ Drag / Toss"}`;
-      ctx.fillText(rightSummary, sx + 14, sy + 65);
+      ctx.font = "900 13px Inter, sans-serif";
+      ctx.fillStyle = "#1e293b";
+      ctx.fillText(`${k.order.icon} ${k.order.name}`, -hw + 28, -hh + 31);
 
-      const slotW = using3D ? 96 : 68;
-      k.order.reqs.forEach((req, idx) => {
+      // Ingredient checklist with square boxes beside each item
+      reqs.forEach((req, idx) => {
         const info = KITCHEN_ING_INFO[req] || KITCHEN_ING_INFO.tomato;
         const done = !!k.order.done[idx];
-        const bx = sx + 14 + idx * (slotW + 6);
-        const by = sy + 28;
-        ctx.fillStyle = done ? "#dcfce7" : "#ffffff";
-        ctx.strokeStyle = done ? "#16a34a" : "#cbd5e1";
-        ctx.lineWidth = 1.5;
+        const rowY = -hh + 40 + idx * rowH;
+
+        ctx.textAlign = "left";
+        ctx.font = done ? "700 12px Inter, sans-serif" : "800 12px Inter, sans-serif";
+        ctx.fillStyle = done ? "#64748b" : "#1e293b";
+        const label = `${info.emoji} ${info.name}`;
+        ctx.fillText(label, -hw + 28, rowY + 13);
+
+        if (done) {
+          const textW = ctx.measureText(label).width;
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(-hw + 28, rowY + 9);
+          ctx.lineTo(-hw + 30 + textW, rowY + 9);
+          ctx.stroke();
+        }
+
+        // Square checkbox on the right side
+        const boxSize = 14;
+        const bx = hw - 30;
+        const by = rowY + 2;
+        ctx.fillStyle = done ? "#dcfce7" : "rgba(255, 255, 255, 0.78)";
+        ctx.strokeStyle = done ? "#16a34a" : "#475569";
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.roundRect(bx, by, slotW, 24, 8);
+        ctx.roundRect(bx, by, boxSize, boxSize, 2.5);
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = "700 10.5px Inter, sans-serif";
-        ctx.fillStyle = done ? "#166534" : "#334155";
-        ctx.fillText(`${done ? "✓" : ""} ${info.emoji} ${info.name}`, bx + 6, by + 15.5);
+        if (done) {
+          ctx.strokeStyle = "#15803d";
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(bx + 3, by + 7.5);
+          ctx.lineTo(bx + 6, by + 11);
+          ctx.lineTo(bx + 12.5, by + 2.5);
+          ctx.stroke();
+        }
       });
+
+      // Compact bottom note footer
+      ctx.textAlign = "left";
+      ctx.font = "700 9.5px Inter, sans-serif";
+      ctx.fillStyle = "#78716c";
+      const footerText = k.friendOrder
+        ? `Friend: ${k.friendOrder.icon} ${k.friendOrder.doneCount || 0}/${k.friendOrder.total || 3}`
+        : `Served: ${k.served} • ${k.mode === "cut" ? "Click Knife to Cut" : "Drag to Plate / Toss"}`;
+      ctx.fillText(footerText, -hw + 28, hh - 9);
+
+      ctx.restore();
     }
-    ctx.restore();
 
     // 4. Served celebration banner
     if (k.serveBanner) {
@@ -4302,8 +4483,8 @@
       ctx.fillStyle = "#16a34a";
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 5;
-      ctx.strokeText(k.serveBanner.text, w * 0.5, sy - 18);
-      ctx.fillText(k.serveBanner.text, w * 0.5, sy - 18);
+      ctx.strokeText(k.serveBanner.text, w * 0.5, ny - 16);
+      ctx.fillText(k.serveBanner.text, w * 0.5, ny - 16);
       ctx.restore();
     }
 
@@ -6503,7 +6684,7 @@
       state.kitchen.heldId = null;
       state.kitchen.dragSource = null;
       if (res && res.action === "cut_hit" && res.item) {
-        chopKitchenItem(res.item, state.kitchen.cursorX - 24, state.kitchen.cursorY - 18, state.kitchen.cursorX + 24, state.kitchen.cursorY + 18, window.innerWidth, window.innerHeight, res.cutAngle, res.cutForce, res.pieceIndex);
+        chopKitchenItem(res.item, state.kitchen.cursorX - 24, state.kitchen.cursorY - 18, state.kitchen.cursorX + 24, state.kitchen.cursorY + 18, window.innerWidth, window.innerHeight, res.cutAngle, res.cutForce, res.pieceIndex, res.slashStart, res.slashEnd);
       } else if (res && res.action === "need_board" && res.item) {
         addArcheryPopup(state.kitchen.cursorX, Math.max(48, state.kitchen.cursorY - 35), "Drag onto Wooden Board first!", "#0284c7");
       } else if (res && res.action === "plate_veg" && res.item) {
@@ -6556,7 +6737,26 @@
     }
   });
 
+  window.addEventListener("wheel", (e) => {
+    if (!state.kitchen.active || !kitchen3D || !kitchen3D.initialized || !kitchen3D.active) return;
+    if (e.target && e.target.closest("#prankPanel")) return;
+    kitchen3D.rotateKnife((e.deltaY > 0 ? 1 : -1) * 0.22);
+    startAnimLoop();
+  }, { passive: true });
+
   window.addEventListener("keydown", (e) => {
+    if (state.kitchen.active && kitchen3D && kitchen3D.initialized && kitchen3D.active) {
+      const tag = e.target && e.target.tagName;
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        if (e.key === "q" || e.key === "Q") {
+          kitchen3D.rotateKnife(0.24);
+          startAnimLoop();
+        } else if (e.key === "e" || e.key === "E") {
+          kitchen3D.rotateKnife(-0.24);
+          startAnimLoop();
+        }
+      }
+    }
     if (!state.archery.active) return;
     const tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;

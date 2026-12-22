@@ -315,6 +315,7 @@
       this.knifeBladeHeelLocal = new THREE.Vector3(0.48, 0, 0);
       this.knifeTargetPos = new THREE.Vector3(1.15, 0.72, 1.25);
       this.knifePrevPos = new THREE.Vector3(1.15, 0.72, 1.25);
+      this.userKnifeYaw = 2.38;
       this.knifeChopTimer = 0;
       this.knifeHeld = false;
       this.knifeMode = "cut";
@@ -708,6 +709,7 @@
 
     buildCutPieceMesh(kind, sideSign, sliceScale, isMedallion) {
       const grp = new THREE.Group();
+      grp.rotation.order = "YXZ";
       const cfg = VEG_CONFIG[kind] || VEG_CONFIG.tomato;
       const cutMat = this.materials["cut_" + kind] || new THREE.MeshStandardMaterial({ color: 0xfef3c7, side: THREE.DoubleSide });
       const skinTex = this.textures[kind];
@@ -717,49 +719,62 @@
         roughness: kind === "tomato" || kind === "pepper" ? 0.18 : 0.45
       });
       const sc = sliceScale || 1;
+      const restTiltZ = -sideSign * Math.PI * 0.5;
 
-      if (kind === "cucumber" || kind === "carrot") {
-        const r = (kind === "cucumber" ? 0.23 : 0.2) * Math.max(0.75, sc * 0.95);
-        if (isMedallion) {
-          // Real 3D cucumber/carrot medallion round with skin rim + cut surface texture on both flat faces!
-          const thick = 0.13;
-          const coin = new THREE.Mesh(
-            new THREE.CylinderGeometry(r, r, thick, 22, 1, true),
-            skinMat
-          );
-          coin.rotation.z = Math.PI * 0.5;
-          coin.castShadow = true;
-          coin.receiveShadow = true;
-          grp.add(coin);
+      if (isMedallion) {
+        // Real 3D flat slice/wedge for cuts 2..5 (round slices for veggies, triangular wedge for cheese)
+        const isLong = kind === "cucumber" || kind === "carrot";
+        const r = (isLong
+          ? (kind === "cucumber" ? 0.23 : 0.2) * Math.max(0.45, sc)
+          : (kind === "cheese" ? 0.34 : kind === "pepper" ? 0.3 : 0.33) * sc);
+        const thick = Math.max(0.06, (kind === "cheese" ? 0.16 : 0.13) * sc);
+        const segs = kind === "cheese" ? 3 : (kind === "pepper" ? 8 : 20);
 
-          [-thick * 0.5, thick * 0.5].forEach((cx, ci) => {
-            const cap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.99, 22), cutMat);
-            cap.rotation.y = ci === 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-            cap.position.x = cx;
-            grp.add(cap);
-          });
-        } else {
-          // Half-cylinder segment with rounded outer tip & cut cross-section cap
-          const len = 0.44 * sc;
-          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r * (kind === "carrot" ? 0.72 : 1), len, 22), skinMat);
-          cyl.rotation.z = Math.PI * 0.5;
-          cyl.position.x = sideSign * len * 0.5;
-          cyl.castShadow = true;
-          cyl.receiveShadow = true;
-          grp.add(cyl);
+        const coin = new THREE.Mesh(
+          new THREE.CylinderGeometry(r, r, thick, segs, 1, true),
+          skinMat
+        );
+        coin.rotation.z = Math.PI * 0.5;
+        coin.castShadow = true;
+        coin.receiveShadow = true;
+        grp.add(coin);
 
-          const cutCap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.99, 22), cutMat);
-          cutCap.rotation.y = sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
-          cutCap.position.x = sideSign * 0.004;
-          grp.add(cutCap);
+        [-thick * 0.5, thick * 0.5].forEach((cx, ci) => {
+          const cap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.99, segs), cutMat);
+          cap.rotation.y = ci === 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+          cap.position.x = cx;
+          cap.castShadow = true;
+          cap.receiveShadow = true;
+          grp.add(cap);
+        });
 
-          const endCap = new THREE.Mesh(new THREE.SphereGeometry(r * (kind === "carrot" ? 0.72 : 0.98), 16, 10), skinMat);
-          endCap.position.x = sideSign * (len - 0.02);
-          endCap.scale.set(0.65, 1, 1);
-          grp.add(endCap);
-        }
+        grp.userData.baseHalfH = thick * 0.5;
+        grp.userData.restRotZ = restTiltZ;
+      } else if (kind === "cucumber" || kind === "carrot") {
+        // First cut: two horizontal half-cylinder segments lying naturally on the board
+        const r = (kind === "cucumber" ? 0.23 : 0.2) * Math.max(0.26, sc);
+        const len = 0.44 * sc;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r * (kind === "carrot" ? 0.72 : 1), len, 22), skinMat);
+        cyl.rotation.z = Math.PI * 0.5;
+        cyl.position.x = sideSign * len * 0.5;
+        cyl.castShadow = true;
+        cyl.receiveShadow = true;
+        grp.add(cyl);
+
+        const cutCap = new THREE.Mesh(new THREE.CircleGeometry(r * 0.99, 22), cutMat);
+        cutCap.rotation.y = sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+        cutCap.position.x = sideSign * 0.004;
+        grp.add(cutCap);
+
+        const endCap = new THREE.Mesh(new THREE.SphereGeometry(r * (kind === "carrot" ? 0.72 : 0.98), 16, 10), skinMat);
+        endCap.position.x = sideSign * (len - 0.02);
+        endCap.scale.set(0.65, 1, 1);
+        grp.add(endCap);
+
+        grp.userData.baseHalfH = r;
+        grp.userData.restRotZ = 0;
       } else {
-        // Sliced 3D hemisphere/chunk with textured inner cut cross-section
+        // First cut: two 3D hemispheres that peel open cleanly cut-face UP onto the board
         const rad = (kind === "cheese" ? 0.34 : 0.36) * sc;
         const hemi = new THREE.Mesh(
           new THREE.SphereGeometry(rad, 20, 14, 0, Math.PI, 0, Math.PI),
@@ -775,6 +790,9 @@
         cutFace.rotation.y = sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
         if (kind === "cheese") cutFace.scale.set(1, 0.65, 1);
         grp.add(cutFace);
+
+        grp.userData.baseHalfH = rad;
+        grp.userData.restRotZ = restTiltZ;
       }
 
       return grp;
@@ -906,52 +924,75 @@
           if (!targetPiece) break;
 
           const basePos = targetPiece.mesh.position.clone();
-          const baseRotY = targetPiece.mesh.rotation.y;
           this.scene.remove(targetPiece.mesh);
 
           const isFirstCut = !!targetPiece.isWhole;
-          const nextScale = isFirstCut ? 1 : Math.max(0.46, targetPiece.sliceScale * 0.74);
+          const nextScale = isFirstCut ? 0.86 : Math.max(0.5, targetPiece.sliceScale * 0.84);
           const medallion = !isFirstCut;
 
-          const leftMesh = this.buildCutPieceMesh(it.kind, -1, nextScale, medallion);
-          const rightMesh = this.buildCutPieceMesh(it.kind, 1, nextScale, medallion);
+          const leftMesh = this.buildCutPieceMesh(it.kind, -1, 1, medallion);
+          const rightMesh = this.buildCutPieceMesh(it.kind, 1, 1, medallion);
+          leftMesh.scale.setScalar(nextScale);
+          rightMesh.scale.setScalar(nextScale);
 
-          const cutAngle = typeof it.cutAngle === "number" ? it.cutAngle : baseRotY;
-          leftMesh.position.copy(basePos);
-          rightMesh.position.copy(basePos);
-          leftMesh.rotation.y = cutAngle;
-          rightMesh.rotation.y = cutAngle;
+          const cutAngle = typeof it.cutAngle === "number" ? it.cutAngle : this.userKnifeYaw;
+          // Knife blade runs along (cos(cutAngle), -sin(cutAngle)), while piece cut plane runs along local Z;
+          // rotating pieces by cutAngle + PI/2 aligns the cut seam EXACTLY with the knife blade!
+          const pieceRotY = cutAngle + Math.PI * 0.5;
+          const sepDir = new THREE.Vector3(Math.cos(pieceRotY), 0, -Math.sin(pieceRotY)).normalize();
+          const initSplit = 0.055 * nextScale;
+
+          const targetRotZL = typeof leftMesh.userData.restRotZ === "number" ? leftMesh.userData.restRotZ : 0;
+          const targetRotZR = typeof rightMesh.userData.restRotZ === "number" ? rightMesh.userData.restRotZ : 0;
+
+          leftMesh.position.set(basePos.x - sepDir.x * initSplit, basePos.y, basePos.z - sepDir.z * initSplit);
+          rightMesh.position.set(basePos.x + sepDir.x * initSplit, basePos.y, basePos.z + sepDir.z * initSplit);
+          leftMesh.rotation.set(0, pieceRotY, isFirstCut ? 0 : targetRotZL * 0.65);
+          rightMesh.rotation.set(0, pieceRotY, isFirstCut ? 0 : targetRotZR * 0.65);
 
           this.scene.add(leftMesh);
           this.scene.add(rightMesh);
 
           const force = Math.max(0.6, Math.min(2.2, it.cutForce || 1.0));
-          const sepDir = new THREE.Vector3(Math.cos(cutAngle), 0, -Math.sin(cutAngle)).normalize();
+          const spreadSpd = (isFirstCut ? 0.019 : 0.016) * force;
+          const hopY = (isFirstCut ? 0.052 : 0.038) + force * 0.012;
 
           const pieceA = {
             mesh: leftMesh,
             sliceScale: nextScale,
             isWhole: false,
-            vx: -sepDir.x * (0.042 * force),
-            vy: 0.08 + force * 0.036,
-            vz: -sepDir.z * (0.042 * force),
-            vrx: (Math.random() - 0.5) * 0.11,
-            vry: (Math.random() - 0.5) * 0.1,
-            vrz: 0.08
+            targetRotX: 0,
+            targetRotZ: targetRotZL,
+            vx: -sepDir.x * spreadSpd,
+            vy: hopY,
+            vz: -sepDir.z * spreadSpd,
+            vrx: 0,
+            vry: 0,
+            vrz: 0
           };
           const pieceB = {
             mesh: rightMesh,
             sliceScale: nextScale,
             isWhole: false,
-            vx: sepDir.x * (0.042 * force),
-            vy: 0.08 + force * 0.036,
-            vz: sepDir.z * (0.042 * force),
-            vrx: (Math.random() - 0.5) * 0.11,
-            vry: (Math.random() - 0.5) * 0.1,
-            vrz: -0.08
+            targetRotX: 0,
+            targetRotZ: targetRotZR,
+            vx: sepDir.x * spreadSpd,
+            vy: hopY,
+            vz: sepDir.z * spreadSpd,
+            vrx: 0,
+            vry: 0,
+            vrz: 0
           };
 
           entry.pieces.splice(targetIdx, 1, pieceA, pieceB);
+          // Gently trim any remaining oversized sibling pieces so the whole chopped pile gets visibly finer per click
+          for (let s = 0; s < entry.pieces.length; s++) {
+            const sib = entry.pieces[s];
+            if (sib !== pieceA && sib !== pieceB && sib.sliceScale > nextScale * 1.1) {
+              sib.sliceScale = Math.max(0.5, sib.sliceScale * 0.92);
+              sib.mesh.scale.setScalar(sib.sliceScale);
+            }
+          }
           it.cutPieceIndex = -1;
         }
 
@@ -987,43 +1028,62 @@
         } else {
           const avg = new THREE.Vector3();
           entry.pieces.forEach((hf, idx) => {
+            const baseHalfH = (hf.mesh && hf.mesh.userData && hf.mesh.userData.baseHalfH) || 0.14;
+            const restOffsetY = baseHalfH * (hf.sliceScale || 1);
+            const trx = typeof hf.targetRotX === "number" ? hf.targetRotX : 0;
+            const trz = typeof hf.targetRotZ === "number" ? hf.targetRotZ : 0;
+
             if (it.plating) {
-              hf.mesh.position.x += (PLATE_POS.x - hf.mesh.position.x) * 0.16;
-              hf.mesh.position.z += (PLATE_POS.z - hf.mesh.position.z) * 0.16;
-              const targetY = COUNTER_TOP_Y + 0.24 + idx * 0.03;
-              hf.mesh.position.y += (targetY - hf.mesh.position.y) * 0.16;
-              hf.mesh.scale.lerp(new THREE.Vector3(0.72, 0.72, 0.72), 0.15);
+              const slotBaseAng = ((it.targetSlot || 0) / 3) * Math.PI * 2;
+              const slotRad = 0.24;
+              const pieceAng = slotBaseAng + (idx / Math.max(1, entry.pieces.length)) * 1.4 - 0.7;
+              const pieceRad = entry.pieces.length > 1 ? 0.14 + (idx % 3) * 0.08 : 0.0;
+              const tx = PLATE_POS.x + Math.cos(slotBaseAng) * slotRad + Math.cos(pieceAng) * pieceRad;
+              const tz = PLATE_POS.z + Math.sin(slotBaseAng) * slotRad + Math.sin(pieceAng) * pieceRad;
+              const targetY = COUNTER_TOP_Y + 0.12 + restOffsetY + Math.min(0.14, idx * 0.014);
+              hf.mesh.position.x += (tx - hf.mesh.position.x) * 0.22;
+              hf.mesh.position.z += (tz - hf.mesh.position.z) * 0.22;
+              hf.mesh.position.y += (targetY - hf.mesh.position.y) * 0.22;
+              // Keep exact cut size (sliceScale) and settle flat on the plate
+              hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.22;
+              hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
             } else if (it.held) {
               const offsetAngle = (idx / Math.max(1, entry.pieces.length)) * Math.PI * 2;
               const ox = entry.pieces.length > 1 ? Math.cos(offsetAngle) * 0.22 : 0;
               const oz = entry.pieces.length > 1 ? Math.sin(offsetAngle) * 0.22 : 0;
               hf.mesh.position.set(it.wx + ox, it.wy, it.wz + oz);
+              hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.22;
+              hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
             } else if (it.thrownByMe || it.fromFriend) {
               const pt = this.normToWorld(it.xNorm, it.yNorm, false);
               it.wx = pt.x;
               it.wz = pt.z;
               const ox = (idx - (entry.pieces.length - 1) * 0.5) * 0.18;
               hf.mesh.position.set(it.wx + ox, BOARD_TOP_Y + 0.45, it.wz);
+              hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.22;
+              hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
             } else {
               hf.vy -= 0.011;
               hf.mesh.position.x += hf.vx;
               hf.mesh.position.y += hf.vy;
               hf.mesh.position.z += hf.vz;
-              hf.mesh.rotation.x += hf.vrx;
-              hf.mesh.rotation.y += hf.vry;
-              hf.mesh.rotation.z += hf.vrz;
-              const sy = this.surfaceYAt(hf.mesh.position.x, hf.mesh.position.z) + 0.18 * hf.sliceScale;
+              // Smoothly tip each slice/half onto its stable flat resting side as it lands
+              hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.18;
+              hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.2;
+
+              const sy = this.surfaceYAt(hf.mesh.position.x, hf.mesh.position.z) + restOffsetY;
               if (hf.mesh.position.y <= sy) {
                 hf.mesh.position.y = sy;
-                hf.vy = Math.abs(hf.vy) > 0.03 ? -hf.vy * 0.34 : 0;
-                hf.vx *= 0.74;
-                hf.vz *= 0.74;
-                hf.vrx *= 0.55;
-                hf.vry *= 0.6;
-                hf.vrz *= 0.55;
+                hf.vy = Math.abs(hf.vy) > 0.032 ? -hf.vy * 0.24 : 0;
+                hf.vx *= 0.72;
+                hf.vz *= 0.72;
+                if (Math.hypot(hf.vx, hf.vz) < 0.001) {
+                  hf.vx = 0;
+                  hf.vz = 0;
+                }
                 if (Math.abs(hf.vy) < 0.01) {
-                  hf.mesh.rotation.x *= 0.85;
-                  hf.mesh.rotation.z *= 0.85;
+                  hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.35;
+                  hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.35;
                 }
               }
             }
@@ -1050,24 +1110,24 @@
       this.syncPlateVisuals(order);
     }
 
+    lockPlatedItem(itemId) {
+      const entry = this.vegEntries.get(itemId);
+      if (!entry || !entry.pieces) return;
+      entry.pieces.forEach((hf) => {
+        this.plateMeshes.push(hf.mesh);
+      });
+      this.vegEntries.delete(itemId);
+    }
+
     syncPlateVisuals(order) {
-      const doneList = order ? order.reqs.filter((_, idx) => order.done[idx]) : [];
-      if (this.plateMeshes.length !== doneList.length) {
-        this.plateMeshes.forEach((m) => this.scene.remove(m));
-        this.plateMeshes = [];
-        doneList.forEach((kind, idx) => {
-          const piece = this.buildCutPieceMesh(kind, idx % 2 === 0 ? -1 : 1, 0.85, kind === "cucumber" || kind === "carrot");
-          const ang = (idx / Math.max(1, doneList.length)) * Math.PI * 2;
-          const rad = doneList.length === 1 ? 0 : 0.34;
-          piece.position.set(
-            PLATE_POS.x + Math.cos(ang) * rad,
-            COUNTER_TOP_Y + 0.24 + idx * 0.04,
-            PLATE_POS.z + Math.sin(ang) * rad
-          );
-          piece.scale.setScalar(0.82);
-          this.scene.add(piece);
-          this.plateMeshes.push(piece);
-        });
+      const doneCount = order ? order.done.filter(Boolean).length : 0;
+      const orderKey = order ? order.name : "";
+      if (orderKey !== this.lastPlateOrderKey || doneCount === 0) {
+        if (this.plateMeshes.length && (doneCount === 0 || orderKey !== this.lastPlateOrderKey)) {
+          this.plateMeshes.forEach((m) => this.scene.remove(m));
+          this.plateMeshes = [];
+        }
+        this.lastPlateOrderKey = orderKey;
       }
     }
 
@@ -1120,9 +1180,9 @@
         this.knifeGroup.position.z += (this.knifeTargetPos.z - this.knifeGroup.position.z) * 0.45;
         this.knifeGroup.position.y += (hoverY - chopDip - this.knifeGroup.position.y) * 0.42;
 
-        const baseYaw = 2.38;
-        const targetYaw = speed > 0.02 ? baseYaw + Math.max(-0.45, Math.min(0.45, dx * 0.9 - dz * 0.4)) : baseYaw;
-        this.knifeGroup.rotation.y += (targetYaw - this.knifeGroup.rotation.y) * 0.25;
+        const baseYaw = this.userKnifeYaw;
+        const targetYaw = speed > 0.02 ? baseYaw + Math.max(-0.35, Math.min(0.35, dx * 0.7 - dz * 0.3)) : baseYaw;
+        this.knifeGroup.rotation.y += (targetYaw - this.knifeGroup.rotation.y) * 0.3;
         this.knifeGroup.rotation.z = -0.06 - chopPitch;
         this.knifePrevPos.copy(this.knifeTargetPos);
       }
@@ -1152,8 +1212,12 @@
       this.renderer.render(this.scene, this.camera);
     }
 
+    rotateKnife(deltaRad) {
+      this.userKnifeYaw = (this.userKnifeYaw || 2.38) + deltaRad;
+    }
+
     getBladeSegmentWorld() {
-      const yaw = this.knifeGroup ? this.knifeGroup.rotation.y : 2.38;
+      const yaw = this.knifeGroup ? this.knifeGroup.rotation.y : this.userKnifeYaw;
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
       const kx = this.knifeTargetPos.x;
@@ -1170,7 +1234,7 @@
       let hitItem = null;
       let hitPieceIdx = -1;
       let hitPos = null;
-      let bestDist = Infinity;
+      let bestScore = -Infinity;
       const segDx = tx - hx;
       const segDz = tz - hz;
       const segLen2 = segDx * segDx + segDz * segDz || 0.0001;
@@ -1180,27 +1244,31 @@
         if (it.plating) continue;
         const entry = this.vegEntries.get(it.id);
         const cfg = VEG_CONFIG[it.kind] || VEG_CONFIG.tomato;
-        const reach = (maxRadius || cfg.radius) + 0.22;
+        const reach = Math.max(0.55, (maxRadius || cfg.radius) + 0.35);
 
-        const checkPos = (pos, pieceIdx) => {
+        const checkPos = (pos, pieceIdx, pieceScale) => {
           const t = Math.max(0, Math.min(1, ((pos.x - hx) * segDx + (pos.z - hz) * segDz) / segLen2));
           const cx = hx + t * segDx;
           const cz = hz + t * segDz;
           const d = Math.hypot(pos.x - cx, pos.z - cz);
-          if (d <= reach && d < bestDist) {
-            bestDist = d;
-            hitItem = it;
-            hitPieceIdx = pieceIdx;
-            hitPos = pos;
+          if (d <= reach) {
+            // Prefer largest piece within blade reach so big chunks dice down cleanly
+            const score = (pieceScale || 1) * 10 - d;
+            if (score > bestScore) {
+              bestScore = score;
+              hitItem = it;
+              hitPieceIdx = pieceIdx;
+              hitPos = pos;
+            }
           }
         };
 
         if (entry && entry.pieces && entry.pieces.length) {
           for (let p = 0; p < entry.pieces.length; p++) {
-            checkPos(entry.pieces[p].mesh.position, p);
+            checkPos(entry.pieces[p].mesh.position, p, entry.pieces[p].sliceScale);
           }
         } else {
-          checkPos(new THREE.Vector3(it.wx || 0, BOARD_TOP_Y, it.wz || 0), 0);
+          checkPos(new THREE.Vector3(it.wx || 0, BOARD_TOP_Y, it.wz || 0), 0, 1);
         }
       }
       return hitItem ? { item: hitItem, pieceIndex: hitPieceIdx, pos: hitPos } : null;
@@ -1373,18 +1441,22 @@
         const now = performance.now();
         const bladeSeg = this.getBladeSegmentWorld();
         const hit = this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.48);
-        if (hit && now - (hit.item.lastCutAt || 0) >= 200) {
+        if (hit && now - (hit.item.lastCutAt || 0) >= 120) {
           if (!this.isPointOnBoard(hit.pos.x, hit.pos.z)) {
             return { action: "need_board", item: hit.item };
           }
           this.knifeChopTimer = 12;
           this.spawnChopParticles(hit.pos.x, BOARD_TOP_Y, hit.pos.z, hit.item.kind);
+          const sHeel = this.projectWorldToScreen(new THREE.Vector3(bladeSeg.hx, BOARD_TOP_Y + 0.15, bladeSeg.hz));
+          const sTip = this.projectWorldToScreen(new THREE.Vector3(bladeSeg.tx, BOARD_TOP_Y + 0.15, bladeSeg.tz));
           return {
             action: "cut_hit",
             item: hit.item,
             pieceIndex: hit.pieceIndex,
-            cutAngle: this.knifeGroup ? this.knifeGroup.rotation.y : 2.38,
-            cutForce: 1.15
+            cutAngle: this.knifeGroup ? this.knifeGroup.rotation.y : this.userKnifeYaw,
+            cutForce: 1.15,
+            slashStart: sHeel,
+            slashEnd: sTip
           };
         }
       }
