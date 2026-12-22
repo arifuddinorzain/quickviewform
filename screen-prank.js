@@ -342,21 +342,29 @@
         noise.connect(bp).connect(ng).connect(ctx.destination);
         noise.start(now);
       } else if (type === "scratch") {
-        const bufSize = Math.floor(ctx.sampleRate * 0.045);
+        const dur = 0.085;
+        const bufSize = Math.floor(ctx.sampleRate * dur);
         const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
         const data = buf.getChannelData(0);
+        let grain = 1;
         for (let i = 0; i < bufSize; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.015));
+          if (i % 110 === 0) grain = 0.55 + Math.random() * 0.75;
+          const env = Math.sin((Math.PI * i) / bufSize) * Math.exp(-i / (ctx.sampleRate * 0.042));
+          data[i] = (Math.random() * 2 - 1) * env * grain;
         }
         const noise = ctx.createBufferSource();
         noise.buffer = buf;
+
+        // Dry papery fiber rasp
         const bp = ctx.createBiquadFilter();
         bp.type = "bandpass";
-        bp.frequency.value = 4200;
-        bp.Q.value = 2.5;
+        bp.frequency.setValueAtTime(1950 + Math.random() * 550, now);
+        bp.frequency.exponentialRampToValueAtTime(2800, now + dur);
+        bp.Q.value = 1.15;
+
         const g = ctx.createGain();
-        g.gain.setValueAtTime(0.08, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+        g.gain.setValueAtTime(0.14, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + dur);
         noise.connect(bp).connect(g).connect(ctx.destination);
         noise.start(now);
       } else if (type === "bow") {
@@ -831,42 +839,184 @@
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
+    const tx = dx / len;
+    const ty = dy / len;
+    const nx = -ty;
+    const ny = tx;
+
+    const steps = Math.max(5, Math.min(44, Math.ceil(len / (6.5 * scale))));
+    const baseHalfW = Math.min(7.5, Math.max(2.6, 2.5 + len * 0.015)) * scale;
+
+    const spine = [];
+    const outerLeft = [];
+    const outerRight = [];
+    const innerLeft = [];
+    const innerRight = [];
+
+    let drift = 0;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const taper = Math.sin(t * Math.PI);
+      const endLock = t === 0 || t === 1 ? 0 : 1;
+      drift = drift * 0.6 + (rand() - 0.5) * 3.8 * scale * endLock;
+      const sx = x1 + dx * t + nx * drift;
+      const sy = y1 + dy * t + ny * drift;
+      spine.push({ x: sx, y: sy, t });
+
+      const tearW = baseHalfW * (0.38 + 0.72 * taper) * (0.68 + rand() * 0.68);
+      const outerJaggedL = tearW + (1.4 + rand() * 2.4) * scale * (0.35 + taper * 0.65);
+      const outerJaggedR = tearW + (1.4 + rand() * 2.4) * scale * (0.35 + taper * 0.65);
+      const innerJaggedL = tearW * (0.55 + rand() * 0.4);
+      const innerJaggedR = tearW * (0.55 + rand() * 0.4);
+
+      outerLeft.push({ x: sx + nx * outerJaggedL, y: sy + ny * outerJaggedL });
+      outerRight.push({ x: sx - nx * outerJaggedR, y: sy - ny * outerJaggedR });
+      innerLeft.push({ x: sx + nx * innerJaggedL, y: sy + ny * innerJaggedL });
+      innerRight.push({ x: sx - nx * innerJaggedR, y: sy - ny * innerJaggedR });
+    }
+
+    const traceRibbon = (leftPts, rightPts) => {
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+      ctx.closePath();
+    };
 
     ctx.save();
     ctx.lineCap = "round";
+    ctx.lineJoin = "round";
 
-    // 3-claw parallel scratch marks
-    const offsets = [-6 * scale, 0, 6 * scale];
-    offsets.forEach((off, idx) => {
-      const j1 = (rand() - 0.5) * 2.5 * scale;
-      const j2 = (rand() - 0.5) * 2.5 * scale;
-      const ax = x1 + nx * (off + j1);
-      const ay = y1 + ny * (off + j1);
-      const bx = x2 + nx * (off + j2);
-      const by = y2 + ny * (off + j2);
-      const mx = (ax + bx) * 0.5 + nx * (rand() - 0.5) * 3 * scale;
-      const my = (ay + by) * 0.5 + ny * (rand() - 0.5) * 3 * scale;
+    // 1. Soft paper crease / indentation shadow around the tear
+    ctx.strokeStyle = "rgba(71, 85, 105, 0.16)";
+    ctx.lineWidth = baseHalfW * 3.1;
+    ctx.beginPath();
+    ctx.moveTo(spine[0].x, spine[0].y);
+    for (let i = 1; i < spine.length; i++) ctx.lineTo(spine[i].x, spine[i].y);
+    ctx.stroke();
 
-      const w = (idx === 1 ? 3.2 : 2.1) * scale;
+    // 2. Jagged torn white/cream outer paper margin
+    traceRibbon(outerLeft, outerRight);
+    ctx.fillStyle = "rgba(250, 246, 238, 0.94)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.62)";
+    ctx.lineWidth = Math.max(0.6, 0.85 * scale);
+    ctx.stroke();
 
-      // Dark etched groove
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.78)";
-      ctx.lineWidth = w;
+    // 3. Recessed fibrous kraft/cardstock inner groove
+    traceRibbon(innerLeft, innerRight);
+    const grooveGrad = ctx.createLinearGradient(
+      spine[0].x + nx * baseHalfW,
+      spine[0].y + ny * baseHalfW,
+      spine[0].x - nx * baseHalfW,
+      spine[0].y - ny * baseHalfW
+    );
+    grooveGrad.addColorStop(0, "rgba(138, 121, 100, 0.86)");
+    grooveGrad.addColorStop(0.5, "rgba(78, 67, 56, 0.92)");
+    grooveGrad.addColorStop(1, "rgba(122, 107, 89, 0.86)");
+    ctx.fillStyle = grooveGrad;
+    ctx.fill();
+
+    // Dark recessed tear core line
+    ctx.strokeStyle = "rgba(38, 31, 25, 0.58)";
+    ctx.lineWidth = Math.max(0.8, 1.35 * scale);
+    ctx.beginPath();
+    ctx.moveTo(spine[0].x, spine[0].y);
+    for (let i = 1; i < spine.length; i++) ctx.lineTo(spine[i].x, spine[i].y);
+    ctx.stroke();
+
+    // 4. Fine exposed paper fiber cross-strands inside & fuzzy whiskers along torn edges
+    for (let i = 1; i < spine.length - 1; i++) {
+      const p = spine[i];
+      if (rand() < 0.72) {
+        const side = rand() > 0.5 ? 1 : -1;
+        const edgePt = side > 0 ? outerLeft[i] : outerRight[i];
+        const fLen = (2.5 + rand() * 5.8) * scale;
+        const ang = Math.atan2(ny * side, nx * side) + (rand() - 0.5) * 0.95;
+        ctx.strokeStyle = rand() > 0.35 ? "rgba(255, 253, 248, 0.92)" : "rgba(226, 214, 195, 0.85)";
+        ctx.lineWidth = Math.max(0.5, (0.55 + rand() * 0.65) * scale);
+        ctx.beginPath();
+        ctx.moveTo(edgePt.x - nx * side * scale, edgePt.y - ny * side * scale);
+        ctx.lineTo(edgePt.x + Math.cos(ang) * fLen, edgePt.y + Math.sin(ang) * fLen);
+        ctx.stroke();
+      }
+      if (rand() < 0.55) {
+        const fl = (2 + rand() * 4.5) * scale;
+        const fang = Math.atan2(dy, dx) + (rand() - 0.5) * 1.4;
+        ctx.strokeStyle = rand() > 0.45 ? "rgba(245, 238, 222, 0.52)" : "rgba(48, 40, 32, 0.42)";
+        ctx.lineWidth = Math.max(0.45, 0.65 * scale);
+        ctx.beginPath();
+        ctx.moveTo(p.x - Math.cos(fang) * fl * 0.5, p.y - Math.sin(fang) * fl * 0.5);
+        ctx.lineTo(p.x + Math.cos(fang) * fl, p.y + Math.sin(fang) * fl);
+        ctx.stroke();
+      }
+    }
+
+    // 5. Curled torn paper flaps peeling along edges
+    const flapCount = len > 32 * scale ? Math.min(4, 1 + Math.floor(len / (68 * scale))) : (rand() < 0.4 ? 1 : 0);
+    for (let f = 0; f < flapCount; f++) {
+      const idx = Math.max(1, Math.min(spine.length - 2, Math.floor((0.18 + rand() * 0.64) * spine.length)));
+      const side = rand() > 0.5 ? 1 : -1;
+      const baseA = side > 0 ? outerLeft[idx] : outerRight[idx];
+      const baseB = side > 0 ? outerLeft[Math.min(outerLeft.length - 1, idx + 1)] : outerRight[Math.min(outerRight.length - 1, idx + 1)];
+      const curlH = (5 + rand() * 8) * scale;
+      const tilt = (rand() - 0.5) * 5 * scale;
+      const tipX = (baseA.x + baseB.x) * 0.5 + nx * side * curlH + tx * tilt;
+      const tipY = (baseA.y + baseB.y) * 0.5 + ny * side * curlH + ty * tilt;
+
+      // Shadow cast beneath curled paper flap
+      ctx.fillStyle = "rgba(15, 23, 42, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(baseA.x, baseA.y);
+      ctx.lineTo(tipX + 1.5 * scale, tipY + 2 * scale);
+      ctx.lineTo(baseB.x, baseB.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Curled paper flap face
+      const flapGrad = ctx.createLinearGradient(baseA.x, baseA.y, tipX, tipY);
+      flapGrad.addColorStop(0, "#ede5d6");
+      flapGrad.addColorStop(1, "#ffffff");
+      ctx.fillStyle = flapGrad;
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.68)";
+      ctx.lineWidth = Math.max(0.5, 0.7 * scale);
+      ctx.beginPath();
+      ctx.moveTo(baseA.x, baseA.y);
+      ctx.quadraticCurveTo((baseA.x + tipX) * 0.5 + tx * scale, (baseA.y + tipY) * 0.5 + ty * scale, tipX, tipY);
+      ctx.lineTo(baseB.x, baseB.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 6. Faint surface scuff / nail-skid crease beside main tear
+    const scuffCount = rand() > 0.35 ? 2 : 1;
+    for (let s = 0; s < scuffCount; s++) {
+      const side = s === 0 ? 1 : -1;
+      const off = side * (baseHalfW * 1.85 + rand() * 5.5 * scale);
+      const tStart = 0.08 + rand() * 0.25;
+      const tEnd = Math.min(0.96, tStart + 0.35 + rand() * 0.45);
+      const ax = x1 + dx * tStart + nx * off;
+      const ay = y1 + dy * tStart + ny * off;
+      const bx = x1 + dx * tEnd + nx * (off + (rand() - 0.5) * 3 * scale);
+      const by = y1 + dy * tEnd + ny * (off + (rand() - 0.5) * 3 * scale);
+      const mx = (ax + bx) * 0.5 + nx * (rand() - 0.5) * 2.5 * scale;
+      const my = (ay + by) * 0.5 + ny * (rand() - 0.5) * 2.5 * scale;
+
+      ctx.strokeStyle = "rgba(120, 106, 90, 0.34)";
+      ctx.lineWidth = Math.max(0.6, 1.15 * scale);
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.quadraticCurveTo(mx, my, bx, by);
       ctx.stroke();
 
-      // Sharp metallic/glass catchlight
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
-      ctx.lineWidth = Math.max(0.7, w * 0.45);
+      ctx.strokeStyle = "rgba(255, 252, 246, 0.72)";
+      ctx.lineWidth = Math.max(0.45, 0.7 * scale);
       ctx.beginPath();
-      ctx.moveTo(ax + 1 * scale, ay + 1 * scale);
-      ctx.quadraticCurveTo(mx + 1 * scale, my + 1 * scale, bx + 1 * scale, by + 1 * scale);
+      ctx.moveTo(ax + nx * 0.8 * scale, ay + ny * 0.8 * scale);
+      ctx.quadraticCurveTo(mx + nx * 0.8 * scale, my + ny * 0.8 * scale, bx + nx * 0.8 * scale, by + ny * 0.8 * scale);
       ctx.stroke();
-    });
+    }
 
     ctx.restore();
   }
@@ -968,15 +1118,24 @@
 
     drawScratchOn(decalCtx, x1, y1, x2, y2, 1, seed);
 
-    for (let i = 0; i < 4; i++) {
+    const paperPalette = ["#ffffff", "#faf6ee", "#efe6d5", "#e2d4bc"];
+    const shredCount = 6 + Math.floor(rand() * 5);
+    for (let i = 0; i < shredCount; i++) {
+      const t = rand();
       state.particles.push({
-        x: x2,
-        y: y2,
-        vx: (rand() - 0.5) * 5,
-        vy: (rand() - 0.5) * 5 - 1,
-        size: 1.5 + rand() * 2.5,
+        x: x1 + (x2 - x1) * t + (rand() - 0.5) * 10,
+        y: y1 + (y2 - y1) * t + (rand() - 0.5) * 10,
+        vx: (rand() - 0.5) * 3.6,
+        vy: -0.8 - rand() * 2.4,
+        size: 3 + rand() * 5.5,
+        aspect: 0.45 + rand() * 0.6,
+        rot: rand() * Math.PI * 2,
+        vrot: (rand() - 0.5) * 0.24,
+        flutterPhase: rand() * Math.PI * 2,
+        flutterAmp: 0.5 + rand() * 0.9,
+        color: paperPalette[Math.floor(rand() * paperPalette.length)],
         alpha: 0.95,
-        kind: "spark"
+        kind: "paperShred"
       });
     }
 
@@ -3271,13 +3430,21 @@
         }
       }
 
-      // Flying glass shards, paint splash droplets & scratch sparks
+      // Flying glass shards, paint splash droplets, paper shreds & sparks
       for (let i = state.particles.length - 1; i >= 0; i--) {
         const p = state.particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += p.kind === "shard" ? 0.35 : p.kind === "paint" ? 0.28 : p.kind === "confetti" ? 0.22 : 0.14;
-        if (p.kind === "confetti") p.vx *= 0.985;
+        if (p.kind === "paperShred") {
+          p.flutterPhase += 0.22;
+          p.vx *= 0.96;
+          p.x += p.vx + Math.sin(p.flutterPhase) * p.flutterAmp;
+          p.y += p.vy;
+          p.vy = Math.min(2.6, p.vy + 0.085);
+        } else {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += p.kind === "shard" ? 0.35 : p.kind === "paint" ? 0.28 : p.kind === "confetti" ? 0.22 : 0.14;
+          if (p.kind === "confetti") p.vx *= 0.985;
+        }
         if (p.kind === "paint") {
           p.vx *= 0.92;
           p.life -= 1;
@@ -3297,7 +3464,7 @@
             continue;
           }
         } else {
-          p.alpha -= p.kind === "shard" ? 0.022 : p.kind === "confetti" ? 0.011 : 0.06;
+          p.alpha -= p.kind === "shard" ? 0.022 : p.kind === "confetti" ? 0.011 : p.kind === "paperShred" ? 0.015 : 0.06;
           if (p.alpha <= 0.02 || p.y > h + 30) {
             state.particles.splice(i, 1);
             continue;
@@ -3334,6 +3501,24 @@
           overlayCtx.beginPath();
           overlayCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
           overlayCtx.fill();
+        } else if (p.kind === "paperShred") {
+          p.rot += p.vrot;
+          overlayCtx.translate(p.x, p.y);
+          overlayCtx.rotate(p.rot);
+          overlayCtx.globalAlpha = Math.max(0, p.alpha);
+          overlayCtx.fillStyle = p.color;
+          overlayCtx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+          overlayCtx.lineWidth = 0.65;
+          const sw = p.size;
+          const sh = p.size * (p.aspect || 0.65);
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(-sw * 0.5, -sh * 0.4);
+          overlayCtx.lineTo(sw * 0.45, -sh * 0.55);
+          overlayCtx.lineTo(sw * 0.55, sh * 0.35);
+          overlayCtx.lineTo(-sw * 0.25, sh * 0.5);
+          overlayCtx.closePath();
+          overlayCtx.fill();
+          overlayCtx.stroke();
         } else if (p.kind === "confetti") {
           p.rot += p.vrot;
           overlayCtx.translate(p.x, p.y);
