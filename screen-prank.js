@@ -4610,17 +4610,62 @@
     }
   });
 
+  let stickerUploadBusy = false;
+  let stickerWaitingPicker = false;
+  let stickerReadingFile = false;
+
+  function setStickerUploadLoading(loading, label) {
+    stickerUploadBusy = !!loading;
+    if (!stickerUploadBtn) return;
+    stickerUploadBtn.classList.toggle("is-loading", stickerUploadBusy);
+    stickerUploadBtn.setAttribute("aria-busy", stickerUploadBusy ? "true" : "false");
+    if (stickerUploadBusy) {
+      stickerUploadBtn.innerHTML = `<span class="prank-sticker-spinner" aria-hidden="true"></span><span>${label || "Loading..."}</span>`;
+    } else {
+      stickerUploadBtn.textContent = "📁 Upload";
+    }
+  }
+
+  function clearStickerPickerWait() {
+    stickerWaitingPicker = false;
+    if (!stickerReadingFile) setStickerUploadLoading(false);
+  }
+
   if (stickerUploadBtn && stickerFileInput) {
     stickerUploadBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (stickerUploadBusy) return;
+      stickerWaitingPicker = true;
+      stickerReadingFile = false;
+      setStickerUploadLoading(true, "Opening...");
+
+      const onWindowBlur = () => {
+        window.addEventListener("focus", () => {
+          setTimeout(() => {
+            if (stickerWaitingPicker && !stickerReadingFile) {
+              clearStickerPickerWait();
+            }
+          }, 350);
+        }, { once: true });
+      };
+      window.addEventListener("blur", onWindowBlur, { once: true });
+
       stickerFileInput.click();
     });
+
+    stickerFileInput.addEventListener("cancel", clearStickerPickerWait);
   }
 
   if (stickerFileInput) {
     stickerFileInput.addEventListener("change", (e) => {
+      stickerWaitingPicker = false;
       const file = e.target.files && e.target.files[0];
-      if (!file) return;
+      if (!file) {
+        clearStickerPickerWait();
+        return;
+      }
+      stickerReadingFile = true;
+      setStickerUploadLoading(true, "Loading...");
       const reader = new FileReader();
       reader.onload = () => {
         const img = new Image();
@@ -4651,14 +4696,20 @@
             stickerThumb.appendChild(thumbImg);
           }
           if (stickerNameEl) stickerNameEl.textContent = file.name;
+          stickerReadingFile = false;
+          setStickerUploadLoading(false);
         };
         img.onerror = () => {
           if (stickerNameEl) stickerNameEl.textContent = "Unsupported image";
+          stickerReadingFile = false;
+          setStickerUploadLoading(false);
         };
         img.src = reader.result;
       };
       reader.onerror = () => {
         if (stickerNameEl) stickerNameEl.textContent = "Failed to read file";
+        stickerReadingFile = false;
+        setStickerUploadLoading(false);
       };
       reader.onloadend = () => {
         stickerFileInput.value = "";

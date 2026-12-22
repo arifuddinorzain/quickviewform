@@ -2964,10 +2964,31 @@ body.prank-shake {
     font-size: 10.5px;
     font-weight: 700;
     cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
 }
 
 .prank-sticker-upload:hover {
     background: #2b3850;
+}
+
+.prank-sticker-upload.is-loading {
+    background: #334155;
+    cursor: wait;
+    opacity: 0.92;
+}
+
+.prank-sticker-spinner {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #ffffff;
+    animation: prankSpin 0.65s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes prankSpin {
+    to { transform: rotate(360deg); }
 }
 
 .prank-stickman-handle {
@@ -3317,7 +3338,7 @@ body.prank-shake {
             </div>
             <div class="prank-sticker-actions">
                 <button type="button" class="prank-sticker-upload" id="prankStickerUploadBtn">📁 Upload</button>
-                <input type="file" id="prankStickerFile" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;" tabindex="-1">
+                <input type="file" id="prankStickerFile" accept=".png,.jpg,.jpeg,.jfif,.webp,.gif,.bmp,.svg" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;" tabindex="-1">
                 <button type="button" class="prank-archery-btn" id="prankStickerResetBtn" title="Reset to Good Job sticker">👍</button>
             </div>
         </div>
@@ -9519,7 +9540,7 @@ convertUnit();
 </script>
 
 <script src="./webgl-fluid.js?v=20261222h"></script>
-<script src="./screen-prank.js?v=20261222i"></script>
+<script src="./screen-prank.js?v=20261222j"></script>
 
 <script>
 (function () {
