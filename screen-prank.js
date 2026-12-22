@@ -150,6 +150,11 @@
         prevY: -100,
         catchImpulse: 0
       }
+    },
+    gravity: {
+      active: false,
+      settling: false,
+      bodies: []
     }
   };
 
@@ -454,6 +459,18 @@
         osc.connect(g).connect(ctx.destination);
         osc.start(now);
         osc.stop(now + 0.21);
+      } else if (type === "fall") {
+        // Low rumble crash as page elements collapse
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(135, now);
+        osc.frequency.exponentialRampToValueAtTime(36, now + 0.28);
+        g.gain.setValueAtTime(0.28, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.31);
       }
     } catch (_) {
       // Ignore audio restrictions
@@ -2706,6 +2723,175 @@
     padCtx.restore();
   }
 
+  // =========================================================
+  // WEBSITE GRAVITY FALL PRANK (All DOM elements collapse!)
+  // =========================================================
+  function collectFallElements() {
+    const selectors = [
+      ".header .logo",
+      ".header h1",
+      ".header p",
+      ".tabs .tab-button",
+      ".tab-content.active .upload-box",
+      ".tab-content.active .stat",
+      ".tab-content.active .card",
+      ".tab-content.active .tool-header",
+      ".tab-content.active .calc-card",
+      ".tab-content.active .calc-display",
+      ".tab-content.active .calc-keypad button",
+      ".tab-content.active .converter-box",
+      ".tab-content.active .quick-card",
+      ".tab-content.active .pdf-upload-box",
+      ".tab-content.active .pdf-result-card",
+      ".footer"
+    ];
+    const seen = new Set();
+    const list = [];
+    selectors.forEach((sel) => {
+      document.querySelectorAll(sel).forEach((el) => {
+        if (seen.has(el) || el.closest("#prankPanel") || el.closest("#prankTriggerBtn")) return;
+        const r = el.getBoundingClientRect();
+        if (r.width > 4 && r.height > 4) {
+          seen.add(el);
+          list.push({ el, rect: r });
+        }
+      });
+    });
+    return list.slice(0, 48);
+  }
+
+  function triggerGravityFall(nx, ny, seed) {
+    const g = state.gravity;
+    const rand = makeRng(seed || Math.floor(Math.random() * 1e9));
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const blastX = (nx !== undefined ? nx : 0.5) * w;
+    const blastY = (ny !== undefined ? ny : 0.35) * h;
+
+    if (!g.active || g.bodies.length === 0) {
+      const items = collectFallElements();
+      if (!items.length) return;
+      g.bodies = items.map(({ el, rect }) => {
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        const dx = cx - blastX;
+        const dy = cy - blastY;
+        const dist = Math.max(40, Math.hypot(dx, dy));
+        const push = Math.min(7.5, 420 / dist);
+
+        const body = {
+          el,
+          origTransform: el.style.transform,
+          origTransition: el.style.transition,
+          origPosition: el.style.position,
+          origZIndex: el.style.zIndex,
+          baseLeft: rect.left,
+          baseRight: rect.right,
+          baseBottom: rect.bottom,
+          dx: 0,
+          dy: 0,
+          vx: (dx / dist) * push + (rand() - 0.5) * 4.5,
+          vy: (dy / dist) * push - (1.5 + rand() * 3.5),
+          angle: 0,
+          vrot: (rand() - 0.5) * 0.09
+        };
+        el.style.transition = "none";
+        if (!el.style.position) el.style.position = "relative";
+        el.style.zIndex = "50";
+        return body;
+      });
+      g.active = true;
+    } else {
+      // Shockwave bounce if already fallen!
+      g.bodies.forEach((b) => {
+        const cx = b.baseLeft + (b.baseRight - b.baseLeft) * 0.5 + b.dx;
+        const cy = b.baseBottom - 20 + b.dy;
+        const dx = cx - blastX;
+        const dy = cy - blastY;
+        const dist = Math.max(35, Math.hypot(dx, dy));
+        const push = Math.min(11, 650 / dist);
+        b.vx += (dx / dist) * push + (rand() - 0.5) * 4;
+        b.vy -= 6 + rand() * 7;
+        b.vrot += (rand() - 0.5) * 0.14;
+      });
+    }
+
+    g.settling = true;
+    document.body.classList.remove("prank-shake");
+    void document.body.offsetWidth;
+    document.body.classList.add("prank-shake");
+    setTimeout(() => document.body.classList.remove("prank-shake"), 280);
+    playSound("fall");
+    startAnimLoop();
+  }
+
+  function updateGravityBodies(w, h) {
+    const g = state.gravity;
+    if (!g.active || !g.settling || !g.bodies.length) return;
+
+    const floorY = h - 8;
+    let movingCount = 0;
+
+    g.bodies.forEach((b) => {
+      b.vy += 0.62;
+      b.dx += b.vx;
+      b.dy += b.vy;
+      b.angle += b.vrot;
+
+      if (b.baseBottom + b.dy >= floorY) {
+        b.dy = floorY - b.baseBottom;
+        if (Math.abs(b.vy) > 1.3) {
+          b.vy = -Math.abs(b.vy) * 0.42;
+          b.vx *= 0.8;
+          b.vrot *= 0.72;
+        } else {
+          b.vy = 0;
+          b.vx *= 0.75;
+          b.vrot *= 0.65;
+          if (Math.abs(b.vx) < 0.08) b.vx = 0;
+          if (Math.abs(b.vrot) < 0.002) b.vrot = 0;
+        }
+      }
+
+      if (b.baseLeft + b.dx < 6) {
+        b.dx = 6 - b.baseLeft;
+        b.vx = Math.abs(b.vx) * 0.6;
+      } else if (b.baseRight + b.dx > w - 6) {
+        b.dx = (w - 6) - b.baseRight;
+        b.vx = -Math.abs(b.vx) * 0.6;
+      }
+
+      if (b.vy !== 0 || b.vx !== 0 || b.vrot !== 0) {
+        movingCount += 1;
+      }
+
+      b.el.style.transform = `translate3d(${b.dx.toFixed(1)}px, ${b.dy.toFixed(1)}px, 0) rotate(${b.angle.toFixed(3)}rad)`;
+    });
+
+    if (movingCount === 0) {
+      g.settling = false;
+    }
+  }
+
+  function restoreGravityElements() {
+    const g = state.gravity;
+    if (!g.bodies.length) return;
+    const bodies = g.bodies.slice();
+    g.active = false;
+    g.settling = false;
+    g.bodies = [];
+
+    bodies.forEach((b) => {
+      b.el.style.transition = "transform 0.65s cubic-bezier(0.34, 1.56, 0.64, 1)";
+      b.el.style.transform = b.origTransform || "";
+      setTimeout(() => {
+        b.el.style.transition = b.origTransition || "";
+        b.el.style.position = b.origPosition || "";
+        b.el.style.zIndex = b.origZIndex || "";
+      }, 680);
+    });
+  }
+
   function clearScreenEffects() {
     resizeOverlay();
     decalCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -2722,6 +2908,7 @@
     state.catcher.ball = null;
     state.catcher.held = false;
     state.catcher.rally = 0;
+    restoreGravityElements();
     updateArcheryUI();
     updateCatcherUI();
     overlayCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -2908,6 +3095,9 @@
         drawCatcherPadPreview();
       }
 
+      // Website Gravity Fall physics
+      updateGravityBodies(w, h);
+
       const archeryBusy =
         state.archery.active ||
         state.archery.arrows.length > 0 ||
@@ -2916,8 +3106,9 @@
         !!state.archery.banner;
 
       const catcherBusy = state.catcher.active || !!state.catcher.ball;
+      const gravityBusy = state.gravity.active && state.gravity.settling;
 
-      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy) {
+      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy || gravityBusy) {
         requestAnimationFrame(tick);
       } else {
         state.animating = false;
@@ -2959,6 +3150,17 @@
       padCtx.moveTo(sx, sy - 2);
       padCtx.lineTo(sx + 3, sy + 4);
       padCtx.stroke();
+      padCtx.restore();
+    } else if (msg.t === "fall") {
+      padCtx.save();
+      padCtx.fillStyle = "#ef4444";
+      padCtx.beginPath();
+      padCtx.arc(msg.x * w, msg.y * h, 6, 0, Math.PI * 2);
+      padCtx.fill();
+      padCtx.font = "700 10px Inter, sans-serif";
+      padCtx.fillStyle = "#172033";
+      padCtx.textAlign = "center";
+      padCtx.fillText("🍂 Gravity Dropped!", w * 0.5, h * 0.5);
       padCtx.restore();
     } else if (msg.t === "clear") {
       padCtx.clearRect(0, 0, w, h);
@@ -3267,6 +3469,7 @@
     else if (msg.t === "paint") applyPaintEffect(msg.x, msg.y, msg.color, msg.size, msg.seed);
     else if (msg.t === "scratch") applyScratchEffect(msg.x1, msg.y1, msg.x2, msg.y2, msg.seed);
     else if (msg.t === "stickman") spawnStickman(msg.x, msg.y, msg.seed);
+    else if (msg.t === "fall") triggerGravityFall(msg.x, msg.y, msg.seed);
     else if (msg.t === "arrow") spawnIncomingArrow(msg);
     else if (msg.t === "catcher_start") {
       state.catcher.role = "catcher";
@@ -3581,6 +3784,8 @@
           ? "Drag across pad to scratch friend's screen"
           : tool === "stickman"
           ? "Drag stickman above to desktop, or click pad"
+          : tool === "fall"
+          ? "Click pad to drop all elements on friend's website!"
           : tool === "catcher"
           ? "Drag & fling ball toward edge! Move cursor to catch"
           : "Drag/aim on pad & release to shoot arrow across screens";
@@ -3604,6 +3809,7 @@
       else if (payload.t === "paint") applyPaintEffect(payload.x, payload.y, payload.color, payload.size, payload.seed);
       else if (payload.t === "scratch") applyScratchEffect(payload.x1, payload.y1, payload.x2, payload.y2, payload.seed);
       else if (payload.t === "stickman") spawnStickman(payload.x, payload.y, payload.seed);
+      else if (payload.t === "fall") triggerGravityFall(payload.x, payload.y, payload.seed);
     }
   }
 
@@ -3654,6 +3860,8 @@
         });
       } else if (state.tool === "stickman") {
         sendAttack({ t: "stickman", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
+      } else if (state.tool === "fall") {
+        sendAttack({ t: "fall", x: pt.x, y: pt.y, seed: Math.floor(Math.random() * 1e9) });
       } else if (state.tool === "archery") {
         state.archery.drawing = true;
         aimArcheryFromPad(pt);
@@ -4126,6 +4334,8 @@
           drawPreviewOnPad({ t: "stickman", x: rx, y: ry, seed });
           publishMessage({ t: "stickman", x: rx, y: ry, seed }, state.targetCode);
         }
+      } else if (state.tool === "fall") {
+        sendAttack({ t: "fall", x: rx, y: ry, seed: Math.floor(Math.random() * 1e9) });
       } else if (state.tool === "archery") {
         const isRight = state.archery.myX <= 0.5;
         state.archery.aimAngle = isRight ? -(0.3 + Math.random() * 0.45) : -(Math.PI - (0.3 + Math.random() * 0.45));
