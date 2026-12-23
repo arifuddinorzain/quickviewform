@@ -284,7 +284,7 @@
       if (Ctx) audioCtx = new Ctx();
     }
     if (audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+      audioCtx.resume().catch(() => { });
     }
     return audioCtx;
   }
@@ -552,6 +552,55 @@
         osc.connect(g).connect(ctx.destination);
         osc.start(now);
         osc.stop(now + 0.21);
+      } else if (type === "pan") {
+        // Metallic skillet tap + warm oil sizzle burst
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(340, now);
+        osc.frequency.exponentialRampToValueAtTime(160, now + 0.11);
+        g.gain.setValueAtTime(0.16, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+
+        const bufSize = Math.floor(ctx.sampleRate * 0.28);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.11));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = 3200;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.15, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        noise.connect(hp).connect(ng).connect(ctx.destination);
+        noise.start(now);
+      } else if (type === "oil") {
+        // Pouring oil + loud flaring sizzle roar
+        const bufSize = Math.floor(ctx.sampleRate * 0.42);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.18));
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(1400, now);
+        bp.frequency.exponentialRampToValueAtTime(4200, now + 0.18);
+        bp.Q.value = 0.85;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.24, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        noise.connect(bp).connect(ng).connect(ctx.destination);
+        noise.start(now);
       } else if (type === "fall") {
         // Low rumble crash as page elements collapse
         const osc = ctx.createOscillator();
@@ -1362,8 +1411,8 @@
 
     const bob =
       sm.action === "walk" ? Math.abs(Math.sin(sm.phase)) * 2.5 :
-      sm.action === "run" ? Math.abs(Math.sin(sm.phase)) * 4 :
-      sm.action === "sit" ? -9 : 0;
+        sm.action === "run" ? Math.abs(Math.sin(sm.phase)) * 4 :
+          sm.action === "sit" ? -9 : 0;
 
     const hipY = -20 - bob;
     const shoulderY = -36 - bob;
@@ -3031,17 +3080,33 @@
     onion: { name: "Onion", emoji: "🧅", color: "#a855f7", accent: "#e9d5ff" },
     cheese: { name: "Cheese", emoji: "🧀", color: "#facc15", accent: "#fef08a" },
     mushroom: { name: "Mushroom", emoji: "🍄", color: "#b45309", accent: "#fde68a" },
-    pepper: { name: "Pepper", emoji: "🫑", color: "#10b981", accent: "#a7f3d0" }
+    pepper: { name: "Pepper", emoji: "🫑", color: "#10b981", accent: "#a7f3d0" },
+    broccoli: { name: "Broccoli", emoji: "🥦", color: "#15803d", accent: "#bbf7d0" },
+    corn: { name: "Corn", emoji: "🌽", color: "#eab308", accent: "#fef08a" },
+    eggplant: { name: "Eggplant", emoji: "🍆", color: "#7e22ce", accent: "#e9d5ff" },
+    avocado: { name: "Avocado", emoji: "🥑", color: "#65a30d", accent: "#ecfccb" },
+    potato: { name: "Potato", emoji: "🥔", color: "#a16207", accent: "#fef3c7" },
+    meat: { name: "Meat", emoji: "🥩", color: "#dc2626", accent: "#fecaca" },
+    chicken: { name: "Chicken", emoji: "🍗", color: "#d97706", accent: "#fde68a" }
   };
   const KITCHEN_ING_KEYS = Object.keys(KITCHEN_ING_INFO);
   const KITCHEN_RECIPES = [
     { name: "Garden Salad", icon: "🥗", reqs: ["cucumber", "tomato", "lettuce"] },
     { name: "Crunchy Roll", icon: "🥙", reqs: ["cucumber", "carrot", "cheese"] },
-    { name: "Classic Burger", icon: "🍔", reqs: ["tomato", "onion", "cheese"] },
+    { name: "Classic Burger", icon: "🍔", reqs: ["meat", "tomato", "cheese"] },
     { name: "Veggie Pizza", icon: "🍕", reqs: ["tomato", "mushroom", "pepper"] },
     { name: "Hot Soup", icon: "🍲", reqs: ["carrot", "onion", "mushroom"] },
     { name: "Cheese Melt", icon: "🥪", reqs: ["cheese", "tomato"] },
-    { name: "Cucumber Salad", icon: "🥒", reqs: ["cucumber", "onion"] }
+    { name: "Cucumber Salad", icon: "🥒", reqs: ["cucumber", "onion"] },
+    { name: "Avocado Toast", icon: "🥑", reqs: ["avocado", "tomato", "cheese"] },
+    { name: "Loaded Potato", icon: "🥔", reqs: ["potato", "cheese", "broccoli"] },
+    { name: "Corn & Broccoli", icon: "🥦", reqs: ["corn", "broccoli", "carrot"] },
+    { name: "Eggplant Roast", icon: "🍆", reqs: ["eggplant", "tomato", "onion"] },
+    { name: "Harvest Bowl", icon: "🥘", reqs: ["potato", "avocado", "corn"] },
+    { name: "Steak & Potatoes", icon: "🥩", reqs: ["meat", "potato", "broccoli"] },
+    { name: "Roast Chicken", icon: "🍗", reqs: ["chicken", "carrot", "corn"] },
+    { name: "Chicken Salad", icon: "🥗", reqs: ["chicken", "lettuce", "avocado"] },
+    { name: "Meat Pizza", icon: "🍕", reqs: ["meat", "cheese", "mushroom"] }
   ];
 
   function updateKitchenUI() {
@@ -3098,8 +3163,13 @@
 
   function pickNextKitchenOrder() {
     const k = state.kitchen;
+    const isFirstOrder = !k.order;
     const prevName = k.order ? k.order.name : "";
-    const choices = KITCHEN_RECIPES.filter((r) => r.name !== prevName);
+    let choices = KITCHEN_RECIPES.filter((r) => r.name !== prevName);
+    if (isFirstOrder) {
+      const proteinDishes = choices.filter((r) => r.reqs.indexOf("meat") !== -1 || r.reqs.indexOf("chicken") !== -1);
+      if (proteinDishes.length) choices = proteinDishes;
+    }
     const chosen = choices[Math.floor(Math.random() * choices.length)] || KITCHEN_RECIPES[0];
     k.order = {
       name: chosen.name,
@@ -3107,7 +3177,7 @@
       reqs: chosen.reqs.slice(),
       done: chosen.reqs.map(() => false)
     };
-    spawnKitchenBatchForOrder(true);
+    spawnKitchenBatchForOrder(true, isFirstOrder);
     updateKitchenUI();
     syncKitchenOrder();
   }
@@ -3137,7 +3207,7 @@
     return !!(Array.isArray(fo.needed) && fo.needed.indexOf(kind) !== -1);
   }
 
-  function spawnKitchenBatchForOrder(clearPrevious) {
+  function spawnKitchenBatchForOrder(clearPrevious, featureNewProteins) {
     const k = state.kitchen;
     if (!k.order) return;
     if (clearPrevious) {
@@ -3169,10 +3239,27 @@
       }
     }
 
-    const unwantedPool = KITCHEN_ING_KEYS.filter((g) => !isIngredientNeededForMe(g));
+    const unwantedPool = KITCHEN_ING_KEYS.filter((g) => !isIngredientNeededForMe(g) && batchKinds.indexOf(g) === -1);
+    for (let i = unwantedPool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = unwantedPool[i];
+      unwantedPool[i] = unwantedPool[j];
+      unwantedPool[j] = tmp;
+    }
+    if (featureNewProteins) {
+      ["chicken", "meat"].forEach((p) => {
+        const idx = unwantedPool.indexOf(p);
+        if (idx > 0) {
+          unwantedPool.splice(idx, 1);
+          unwantedPool.unshift(p);
+        }
+      });
+    }
     const fallbackPool = unwantedPool.length ? unwantedPool : KITCHEN_ING_KEYS;
+    let uIdx = 0;
     while (batchKinds.length < 4) {
-      batchKinds.push(fallbackPool[Math.floor(Math.random() * fallbackPool.length)]);
+      batchKinds.push(fallbackPool[uIdx % fallbackPool.length]);
+      uIdx += 1;
     }
 
     // Shuffle 4 items
@@ -3387,10 +3474,10 @@
       } else if (item.cuts < maxCuts) {
         addArcheryPopup(ix, Math.max(48, iy - 38), `✨ Slice ${item.cuts}/${maxCuts}! Ready`, "#16a34a");
       } else {
-        addArcheryPopup(ix, Math.max(48, iy - 38), `✨ 5/5 Slices! Drag to Plate`, "#16a34a");
+        addArcheryPopup(ix, Math.max(48, iy - 38), `✨ 5/5 Slices! Ready`, "#16a34a");
       }
     } else {
-      addArcheryPopup(ix, Math.max(48, iy - 38), `🔪 Cut ${info.emoji} x${item.cuts} • Drag to Pass`, "#f59e0b");
+      addArcheryPopup(ix, Math.max(48, iy - 38), `🔪 Cut ${info.emoji} x${item.cuts}`, "#f59e0b");
     }
     return true;
   }
@@ -4019,6 +4106,16 @@
       ctx.beginPath();
       ctx.ellipse(-r * 0.35, -r * 0.5, r * 0.2, r * 0.1, -0.5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (kind === "broccoli" || kind === "corn" || kind === "eggplant" || kind === "avocado" || kind === "potato" || kind === "meat" || kind === "chicken") {
+      const info = KITCHEN_ING_INFO[kind];
+      ctx.fillStyle = info.accent || "#f1f5f9";
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `${Math.round(r * 1.45)}px Inter, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(info.emoji, 0, 2);
     } else {
       // 3D 3-lobed bell pepper
       const lobeColors = [
@@ -4192,7 +4289,6 @@
         const ix = it.screenX;
         const iy = it.screenY;
         const neededMe = isIngredientNeededForMe(it.kind);
-        const neededFriend = doesFriendNeedIngredient(it.kind);
         const onBoard = it.onBoard !== false;
         const reqCuts = it.targetCuts || 3;
         const curCuts = it.cuts || 0;
@@ -4200,21 +4296,12 @@
         let tagBg = "rgba(15, 23, 42, 0.82)";
         if (it.fromFriend) {
           tagText = neededMe
-            ? (curCuts >= reqCuts ? "✋ DRAG TO PLATE" : (onBoard ? (curCuts > 0 ? `🔪 SLICE ${curCuts}/${reqCuts}` : "🔪 SLICE ME!") : "📥 DRAG TO BOARD"))
+            ? (curCuts >= reqCuts ? "" : (onBoard ? (curCuts > 0 ? `🔪 SLICE ${curCuts}/${reqCuts}` : "🔪 SLICE ME!") : "📥 DRAG TO BOARD"))
             : "📥 FROM FRIEND";
           tagBg = neededMe ? "#16a34a" : "#2563eb";
         } else if (neededMe && curCuts < reqCuts) {
           tagText = onBoard ? (curCuts > 0 ? `🔪 SLICE ${curCuts}/${reqCuts}` : "🔪 SLICE ME!") : "✋ DRAG TO BOARD";
           tagBg = onBoard ? "#16a34a" : "#0284c7";
-        } else if (neededMe && curCuts >= reqCuts) {
-          tagText = "🍽️ DRAG TO PLATE →";
-          tagBg = "#16a34a";
-        } else if (neededFriend && !neededMe) {
-          tagText = curCuts > 0 ? `🎁 DRAG TO PASS x${curCuts} →` : "🎁 DRAG TO PASS →";
-          tagBg = "#ea580c";
-        } else if (!neededMe) {
-          tagText = curCuts > 0 ? `🔪 x${curCuts} • ✋ DRAG TO PASS →` : "✋ DRAG TO PASS →";
-          tagBg = "#d97706";
         }
 
         if (tagText) {
@@ -5399,10 +5486,10 @@
     });
     const serialized = JSON.stringify(msg);
     if (state.lobbyBc) {
-      try { state.lobbyBc.postMessage(serialized); } catch (_) {}
+      try { state.lobbyBc.postMessage(serialized); } catch (_) { }
     }
     if (state.mqttClient && state.connected) {
-      try { state.mqttClient.publish(LOBBY_TOPIC, serialized, { qos: 0 }); } catch (_) {}
+      try { state.mqttClient.publish(LOBBY_TOPIC, serialized, { qos: 0 }); } catch (_) { }
     }
   }
 
@@ -5453,7 +5540,7 @@
     if (state.mqttClient && state.connected) {
       try {
         state.mqttClient.subscribe(topicFor(code), { qos: 0 });
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 
@@ -5462,7 +5549,7 @@
     if (state.mqttClient && state.connected) {
       try {
         state.mqttClient.unsubscribe(topicFor(code));
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 
@@ -5475,7 +5562,7 @@
     if (prev && prev !== state.homeCode) {
       unsubscribeCode(prev);
       if (state.targetBc) {
-        try { state.targetBc.close(); } catch (_) {}
+        try { state.targetBc.close(); } catch (_) { }
         state.targetBc = null;
       }
     }
@@ -5488,7 +5575,7 @@
     try {
       state.targetBc = new BroadcastChannel(`qvf-screen-prank-${next}`);
       state.targetBc.onmessage = (ev) => handleIncoming(ev.data);
-    } catch (_) {}
+    } catch (_) { }
 
     subscribeCode(next);
     if (state.archery.active) {
@@ -5520,7 +5607,7 @@
       unsubscribeCode(prev);
     }
     if (state.targetBc) {
-      try { state.targetBc.close(); } catch (_) {}
+      try { state.targetBc.close(); } catch (_) { }
       state.targetBc = null;
     }
     updateStatusUI();
@@ -5750,21 +5837,21 @@
     const serialized = JSON.stringify(msg);
 
     if (state.homeBc && dest === state.homeCode) {
-      try { state.homeBc.postMessage(serialized); } catch (_) {}
+      try { state.homeBc.postMessage(serialized); } catch (_) { }
     } else if (state.targetBc && dest === state.targetCode) {
-      try { state.targetBc.postMessage(serialized); } catch (_) {}
+      try { state.targetBc.postMessage(serialized); } catch (_) { }
     } else {
       try {
         const tmpBc = new BroadcastChannel(`qvf-screen-prank-${dest}`);
         tmpBc.postMessage(serialized);
         tmpBc.close();
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (state.mqttClient && state.connected) {
       try {
         state.mqttClient.publish(topicFor(dest), serialized, { qos: 0 });
-      } catch (_) {}
+      } catch (_) { }
     }
   }
 
@@ -5781,19 +5868,19 @@
     state.fallbackTimer = null;
 
     if (state.mqttClient) {
-      try { state.mqttClient.end(true); } catch (_) {}
+      try { state.mqttClient.end(true); } catch (_) { }
       state.mqttClient = null;
     }
     if (state.homeBc) {
-      try { state.homeBc.close(); } catch (_) {}
+      try { state.homeBc.close(); } catch (_) { }
       state.homeBc = null;
     }
     if (state.targetBc) {
-      try { state.targetBc.close(); } catch (_) {}
+      try { state.targetBc.close(); } catch (_) { }
       state.targetBc = null;
     }
     if (state.lobbyBc) {
-      try { state.lobbyBc.close(); } catch (_) {}
+      try { state.lobbyBc.close(); } catch (_) { }
       state.lobbyBc = null;
     }
     state.connected = false;
@@ -5827,7 +5914,7 @@
     clearTimeout(state.fallbackTimer);
     state.fallbackTimer = setTimeout(() => {
       if (!state.connected && state.connecting && idx + 1 < BROKERS.length) {
-        try { client.end(true); } catch (_) {}
+        try { client.end(true); } catch (_) { }
         connectMqttBroker(idx + 1);
       }
     }, 6500);
@@ -5837,7 +5924,7 @@
       state.connecting = false;
       state.connected = true;
       subscribeCode(state.homeCode);
-      try { state.mqttClient.subscribe(LOBBY_TOPIC, { qos: 0 }); } catch (_) {}
+      try { state.mqttClient.subscribe(LOBBY_TOPIC, { qos: 0 }); } catch (_) { }
       if (state.targetCode) {
         subscribeCode(state.targetCode);
         publishMessage({ t: "hello" }, state.targetCode);
@@ -5855,7 +5942,7 @@
     client.on("error", () => {
       if (!state.connected && idx + 1 < BROKERS.length) {
         clearTimeout(state.fallbackTimer);
-        try { client.end(true); } catch (_) {}
+        try { client.end(true); } catch (_) { }
         connectMqttBroker(idx + 1);
       }
     });
@@ -5873,18 +5960,18 @@
     try {
       state.homeBc = new BroadcastChannel(`qvf-screen-prank-${code}`);
       state.homeBc.onmessage = (ev) => handleIncoming(ev.data);
-    } catch (_) {}
+    } catch (_) { }
 
     try {
       state.lobbyBc = new BroadcastChannel("qvf-screen-prank-_lobby");
       state.lobbyBc.onmessage = (ev) => handleIncoming(ev.data);
-    } catch (_) {}
+    } catch (_) { }
 
     if (state.targetCode && state.targetCode !== code) {
       try {
         state.targetBc = new BroadcastChannel(`qvf-screen-prank-${state.targetCode}`);
         state.targetBc.onmessage = (ev) => handleIncoming(ev.data);
-      } catch (_) {}
+      } catch (_) { }
     }
 
     state.heartbeatTimer = setInterval(() => {
@@ -6019,22 +6106,22 @@
         tool === "smash"
           ? "Click or tap pad to smash friend's screen"
           : tool === "paint"
-          ? "Click or drag pad to throw paint"
-          : tool === "scratch"
-          ? "Drag across pad to scratch friend's screen"
-          : tool === "stickman"
-          ? "Drag stickman above to desktop, or click pad"
-          : tool === "fall"
-          ? "Click pad to drop all elements on friend's website!"
-          : tool === "sticker"
-          ? "Click or tap pad to chop sticker onto friend's screen!"
-          : tool === "catcher"
-          ? "Drag & fling ball toward edge! Move cursor to catch"
-          : tool === "kitchen"
-          ? (state.kitchen.mode === "cut"
-            ? "Point Knife blade & CLICK to cut! Drag ingredient to edge to toss to friend"
-            : "Drag cut veggies onto Plate, or drag & throw past edge to pass to friend!")
-          : "Drag/aim on pad & release to shoot arrow across screens";
+            ? "Click or drag pad to throw paint"
+            : tool === "scratch"
+              ? "Drag across pad to scratch friend's screen"
+              : tool === "stickman"
+                ? "Drag stickman above to desktop, or click pad"
+                : tool === "fall"
+                  ? "Click pad to drop all elements on friend's website!"
+                  : tool === "sticker"
+                    ? "Click or tap pad to chop sticker onto friend's screen!"
+                    : tool === "catcher"
+                      ? "Drag & fling ball toward edge! Move cursor to catch"
+                      : tool === "kitchen"
+                        ? (state.kitchen.mode === "cut"
+                          ? "Point Knife blade & CLICK to cut! Drag ingredient to edge to toss to friend"
+                          : "Drag cut veggies onto Plate, or drag & throw past edge to pass to friend!")
+                        : "Drag/aim on pad & release to shoot arrow across screens";
     }
   }
 
@@ -6294,7 +6381,7 @@
     };
     panel.classList.add("is-dragging");
     if (e.pointerId !== undefined && panel.setPointerCapture) {
-      try { panel.setPointerCapture(e.pointerId); } catch (_) {}
+      try { panel.setPointerCapture(e.pointerId); } catch (_) { }
     }
   };
 
@@ -6315,7 +6402,7 @@
   const endPanelDrag = (e) => {
     if (!panelDrag) return;
     if (panelDrag.pointerId !== undefined && panel.releasePointerCapture) {
-      try { panel.releasePointerCapture(panelDrag.pointerId); } catch (_) {}
+      try { panel.releasePointerCapture(panelDrag.pointerId); } catch (_) { }
     }
     panelDrag = null;
     panel.classList.remove("is-dragging");
@@ -6650,6 +6737,20 @@
     }, { capture: true });
   });
 
+  // Prevent middle-click auto-scroll while playing Chaotic Kitchen
+  window.addEventListener("mousedown", (e) => {
+    if (!state.kitchen.active || e.button !== 1) return;
+    if (e.target && (e.target.closest("#prankPanel") || e.target.closest("#prankTriggerBtn"))) return;
+    e.preventDefault();
+  }, { capture: true });
+
+  window.addEventListener("auxclick", (e) => {
+    if (!state.kitchen.active || e.button !== 1) return;
+    if (e.target && (e.target.closest("#prankPanel") || e.target.closest("#prankTriggerBtn"))) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, { capture: true });
+
   window.addEventListener("pointerdown", (e) => {
     if (e.target && (e.target.closest("#prankPanel") || e.target.closest("#prankTriggerBtn"))) return;
 
@@ -6657,6 +6758,16 @@
       const k = state.kitchen;
       const w = window.innerWidth;
       const h = window.innerHeight;
+      if (e.button === 1) {
+        e.preventDefault();
+        if (kitchen3D && kitchen3D.initialized && kitchen3D.active) {
+          const isPan = kitchen3D.toggleFryPan(k.items);
+          playSound(isPan ? "pan" : "catch");
+          addArcheryPopup(w * 0.5, Math.max(72, h * 0.22), isPan ? "🍳 Frying Pan!" : "🪵 Cutting Board!", isPan ? "#ea580c" : "#15803d");
+          startAnimLoop();
+        }
+        return;
+      }
       if (e.button === 2) return;
       if (e.button === 0) {
         k.mouseDown = true;
@@ -6672,6 +6783,8 @@
             k.heldId = res.item.id;
             k.dragSource = "screen";
             res.item.held = true;
+          } else if (res && res.action === "pan_toss") {
+            playSound("pan");
           }
           startAnimLoop();
           return;
@@ -6728,7 +6841,10 @@
       const res = kitchen3D.handlePointerUp(state.kitchen.items, state.kitchen.mode);
       state.kitchen.heldId = null;
       state.kitchen.dragSource = null;
-      if (res && res.action === "cut_hit" && res.item) {
+      if (res && res.action === "pan_toss") {
+        playSound("pan");
+        startAnimLoop();
+      } else if (res && res.action === "cut_hit" && res.item) {
         chopKitchenItem(res.item, state.kitchen.cursorX - 24, state.kitchen.cursorY - 18, state.kitchen.cursorX + 24, state.kitchen.cursorY + 18, window.innerWidth, window.innerHeight, res.cutAngle, res.cutForce, res.pieceIndex, res.slashStart, res.slashEnd);
       } else if (res && res.action === "need_board" && res.item) {
         addArcheryPopup(state.kitchen.cursorX, Math.max(48, state.kitchen.cursorY - 35), "Drag onto Wooden Board first!", "#0284c7");
@@ -6797,11 +6913,21 @@
       const tag = e.target && e.target.tagName;
       if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
         if (e.key === "q" || e.key === "Q") {
-          kitchen3D.rotateKnife(0.24);
-          startAnimLoop();
+          if (kitchen3D.panMode) {
+            if (kitchen3D.addCookingOil(state.kitchen.items)) {
+              playSound("oil");
+              addArcheryPopup(window.innerWidth * 0.5, Math.max(72, window.innerHeight * 0.22), "🔥 Oil & Flame Boost!", "#f59e0b");
+              startAnimLoop();
+            }
+          } else {
+            kitchen3D.rotateKnife(0.24);
+            startAnimLoop();
+          }
         } else if (e.key === "e" || e.key === "E") {
-          kitchen3D.rotateKnife(-0.24);
-          startAnimLoop();
+          if (!kitchen3D.panMode) {
+            kitchen3D.rotateKnife(-0.24);
+            startAnimLoop();
+          }
         }
       }
     }

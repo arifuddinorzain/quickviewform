@@ -8,7 +8,12 @@
   const BOARD_CENTER_Z = 0.1;
   const BOARD_TOP_Y = 0.22;
   const COUNTER_TOP_Y = -0.02;
+  const PAN_FLOOR_Y = 0.22;
+  const PAN_CONTAIN_R = 1.62;
+  const PAN_MAX_FLIP_Y = PAN_FLOOR_Y + 1.8;
   const PLATE_POS = { x: 4.35, y: 0.06, z: 0.65 };
+  const ROLLABLE_SPHERICAL = new Set(["tomato", "onion", "potato", "avocado", "lettuce"]);
+  const ROLLABLE_CYLINDER = new Set(["cucumber", "carrot", "corn", "eggplant"]);
 
   const VEG_CONFIG = {
     cucumber: { name: "Cucumber", color: 0x15803d, splash: "#86efac", radius: 0.56, halfH: 0.26 },
@@ -18,7 +23,14 @@
     onion:    { name: "Onion",    color: 0x7e22ce, splash: "#e9d5ff", radius: 0.42, halfH: 0.35 },
     cheese:   { name: "Cheese",   color: 0xfacc15, splash: "#fef08a", radius: 0.46, halfH: 0.24 },
     mushroom: { name: "Mushroom", color: 0x92400e, splash: "#fde68a", radius: 0.42, halfH: 0.32 },
-    pepper:   { name: "Pepper",   color: 0x10b981, splash: "#a7f3d0", radius: 0.44, halfH: 0.34 }
+    pepper:   { name: "Pepper",   color: 0x10b981, splash: "#a7f3d0", radius: 0.44, halfH: 0.34 },
+    broccoli: { name: "Broccoli", color: 0x166534, splash: "#86efac", radius: 0.46, halfH: 0.32 },
+    corn:     { name: "Corn",     color: 0xfacc15, splash: "#fef08a", radius: 0.54, halfH: 0.24 },
+    eggplant: { name: "Eggplant", color: 0x581c87, splash: "#e9d5ff", radius: 0.54, halfH: 0.27 },
+    avocado:  { name: "Avocado",  color: 0x365314, splash: "#bef264", radius: 0.45, halfH: 0.3 },
+    potato:   { name: "Potato",   color: 0xa16207, splash: "#fef3c7", radius: 0.46, halfH: 0.3 },
+    meat:     { name: "Meat",     color: 0xb91c1c, splash: "#fca5a5", radius: 0.5,  halfH: 0.16 },
+    chicken:  { name: "Chicken",  color: 0xd97706, splash: "#fde68a", radius: 0.5,  halfH: 0.24 }
   };
 
   function makeCanvasTexture(size, drawFn, repeatX, repeatY) {
@@ -179,11 +191,96 @@
           ctx.arc(Math.random() * s, Math.random() * s, 14 + Math.random() * 24, 0, Math.PI);
           ctx.stroke();
         }
+      } else if (kind === "broccoli") {
+        ctx.fillStyle = "#166534";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 160; i++) {
+          ctx.fillStyle = i % 2 === 0 ? "#14532d" : "#22c55e";
+          ctx.beginPath();
+          ctx.arc(Math.random() * s, Math.random() * s, 3 + Math.random() * 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "corn") {
+        ctx.fillStyle = "#eab308";
+        ctx.fillRect(0, 0, s, s);
+        const cols = 14;
+        const rows = 16;
+        const cw = s / cols;
+        const rh = s / rows;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x = c * cw + (r % 2) * (cw * 0.5);
+            const y = r * rh;
+            ctx.fillStyle = (r + c) % 3 === 0 ? "#fef08a" : "#facc15";
+            ctx.beginPath();
+            ctx.ellipse((x + cw * 0.5) % s, y + rh * 0.5, cw * 0.42, rh * 0.4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "rgba(161, 98, 7, 0.35)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+      } else if (kind === "eggplant") {
+        const g = ctx.createLinearGradient(0, 0, 0, s);
+        g.addColorStop(0, "#4c1d95");
+        g.addColorStop(0.5, "#6b21a8");
+        g.addColorStop(1, "#3b0764");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, s, s);
+      } else if (kind === "avocado") {
+        ctx.fillStyle = "#1e3a1e";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 180; i++) {
+          ctx.fillStyle = i % 2 === 0 ? "rgba(15, 28, 12, 0.45)" : "rgba(77, 124, 15, 0.25)";
+          ctx.beginPath();
+          ctx.arc(Math.random() * s, Math.random() * s, 2 + Math.random() * 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "potato") {
+        ctx.fillStyle = "#c29b61";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 120; i++) {
+          ctx.fillStyle = i % 3 === 0 ? "rgba(92, 60, 24, 0.45)" : "rgba(254, 243, 199, 0.2)";
+          ctx.beginPath();
+          ctx.arc(Math.random() * s, Math.random() * s, 1.5 + Math.random() * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "meat") {
+        const g = ctx.createRadialGradient(s * 0.5, s * 0.5, s * 0.1, s * 0.5, s * 0.5, s * 0.65);
+        g.addColorStop(0, "#dc2626");
+        g.addColorStop(0.75, "#991b1b");
+        g.addColorStop(1, "#7c2d12");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, s, s);
+        // White marbling streaks
+        ctx.strokeStyle = "rgba(254, 242, 242, 0.72)";
+        ctx.lineWidth = 4;
+        for (let m = 0; m < 10; m++) {
+          ctx.beginPath();
+          const sx = Math.random() * s;
+          const sy = Math.random() * s;
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(sx + 28, sy - 16, sx + 56, sy + 12);
+          ctx.stroke();
+        }
+      } else if (kind === "chicken") {
+        const g = ctx.createLinearGradient(0, 0, s, s);
+        g.addColorStop(0, "#f59e0b");
+        g.addColorStop(0.55, "#d97706");
+        g.addColorStop(1, "#92400e");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 140; i++) {
+          ctx.fillStyle = i % 2 === 0 ? "rgba(120, 53, 15, 0.35)" : "rgba(254, 243, 199, 0.22)";
+          ctx.beginPath();
+          ctx.arc(Math.random() * s, Math.random() * s, 1.5 + Math.random() * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, s, s);
       }
-    });
+    }, 1, 1);
   }
 
   function createCutSurfaceTexture(kind) {
@@ -281,6 +378,118 @@
           ctx.arc(c + Math.cos(a) * s * 0.14, c + Math.sin(a) * s * 0.14, 4, 0, Math.PI * 2);
           ctx.fill();
         }
+      } else if (kind === "broccoli") {
+        ctx.fillStyle = "#15803d";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "#bbf7d0";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#4ade80";
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.arc(c + Math.cos(a) * s * 0.25, c + Math.sin(a) * s * 0.25, 18, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "corn") {
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2;
+          ctx.fillStyle = i % 2 === 0 ? "#fde047" : "#eab308";
+          ctx.beginPath();
+          ctx.arc(c + Math.cos(a) * s * 0.38, c + Math.sin(a) * s * 0.38, 16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = "#fef9c3";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fde68a";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.11, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === "eggplant") {
+        ctx.fillStyle = "#581c87";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "#fefce8";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f5f5dc";
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.fillStyle = "#d6b88d";
+          ctx.beginPath();
+          ctx.arc(c + Math.cos(a) * s * 0.24, c + Math.sin(a) * s * 0.24, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "avocado") {
+        ctx.fillStyle = "#1e3a1e";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "#bef264";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ecfccb";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#78350f";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+        ctx.beginPath();
+        ctx.arc(c - s * 0.05, c - s * 0.05, s * 0.05, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === "potato") {
+        ctx.fillStyle = "#a16207";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "#fef3c7";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fde68a";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === "meat") {
+        ctx.fillStyle = "#7f1d1d";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.43, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fca5a5";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 245, 245, 0.85)";
+        ctx.lineWidth = 4;
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(c + Math.cos(a) * s * 0.08, c + Math.sin(a) * s * 0.08);
+          ctx.lineTo(c + Math.cos(a + 0.35) * s * 0.34, c + Math.sin(a + 0.35) * s * 0.34);
+          ctx.stroke();
+        }
+      } else if (kind === "chicken") {
+        ctx.fillStyle = "#b45309";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "#fef3c7";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fde68a";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#e7e5e4";
+        ctx.beginPath();
+        ctx.arc(c, c, s * 0.1, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         ctx.fillStyle = "#86efac";
         ctx.fillRect(0, 0, s, s);
@@ -291,6 +500,51 @@
           ctx.arc(c, c, r, 0, Math.PI * 2);
           ctx.stroke();
         }
+      }
+    });
+  }
+
+  function createFlameTexture(isGas) {
+    return makeCanvasTexture(128, (ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      const cx = s * 0.5;
+      // Soft wispy teardrop flame gradient (zero hard edges)
+      for (let layer = 0; layer < 4; layer++) {
+        const oy = s * (0.64 - layer * 0.11);
+        const rx = s * (0.36 - layer * 0.065);
+        const ry = s * (0.36 + layer * 0.055);
+        ctx.save();
+        ctx.translate(cx, oy);
+        ctx.scale(1, ry / Math.max(1, rx));
+        const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, rx);
+        if (isGas) {
+          if (layer === 0) {
+            grad.addColorStop(0, "rgba(224, 247, 255, 0.95)");
+            grad.addColorStop(0.42, "rgba(56, 189, 248, 0.72)");
+            grad.addColorStop(0.78, "rgba(249, 115, 22, 0.35)");
+            grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+          } else {
+            grad.addColorStop(0, "rgba(254, 240, 138, 0.55)");
+            grad.addColorStop(0.55, "rgba(249, 115, 22, 0.36)");
+            grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+          }
+        } else {
+          if (layer === 0) {
+            grad.addColorStop(0, "rgba(255, 253, 228, 0.95)");
+            grad.addColorStop(0.32, "rgba(253, 224, 71, 0.85)");
+            grad.addColorStop(0.66, "rgba(249, 115, 22, 0.52)");
+            grad.addColorStop(1, "rgba(220, 38, 38, 0)");
+          } else {
+            grad.addColorStop(0, "rgba(253, 186, 116, 0.45)");
+            grad.addColorStop(0.55, "rgba(234, 88, 12, 0.32)");
+            grad.addColorStop(1, "rgba(185, 28, 28, 0)");
+          }
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     });
   }
@@ -332,6 +586,31 @@
       this.dragSamples = [];
       this.downScreenPos = null;
       this.didDrag = false;
+
+      this.panMode = false;
+      this.panAnim = 0;
+      this.panFlipTimer = 0;
+      this.panSteamTick = 0;
+      this.panCurX = 0;
+      this.panCurZ = BOARD_CENTER_Z;
+      this.panTargetX = 0;
+      this.panTargetZ = BOARD_CENTER_Z;
+      this.panHandleTargetYaw = -0.36;
+      this.panHandleYaw = -0.36;
+      this.panDragLagX = 0;
+      this.panDragLagZ = 0;
+      this.oilLevel = 0;
+      this.oilTarget = 0;
+      this.oilPourTimer = 0;
+      this.flameBoost = 0;
+      this.flameTongues = [];
+      this.boardGroup = null;
+      this.panGroup = null;
+      this.panHandleGroup = null;
+      this.panOilMesh = null;
+      this.panOilMat = null;
+      this.panFlameGroup = null;
+      this.panFireLight = null;
     }
 
     init() {
@@ -400,11 +679,11 @@
     buildTexturesAndMaterials() {
       this.textures.counter = createCounterTexture();
       this.textures.board = createWoodBoardTexture();
-      this.textures.cucumber = createSkinTexture("cucumber");
-      this.textures.carrot = createSkinTexture("carrot");
-      this.textures.onion = createSkinTexture("onion");
-      this.textures.cheese = createSkinTexture("cheese");
-      this.textures.lettuce = createSkinTexture("lettuce");
+      ["cucumber", "carrot", "onion", "cheese", "lettuce", "broccoli", "corn", "eggplant", "avocado", "potato", "meat", "chicken"].forEach((k) => {
+        this.textures[k] = createSkinTexture(k);
+      });
+      this.textures.flame = createFlameTexture(false);
+      this.textures.gasJet = createFlameTexture(true);
 
       this.textures.cut = {};
       Object.keys(VEG_CONFIG).forEach((k) => {
@@ -428,7 +707,11 @@
       shadowPlane.receiveShadow = true;
       this.scene.add(shadowPlane);
 
-      // Thick Oak Butcher-Block Cutting Board
+      // Thick Oak Butcher-Block Cutting Board (inside swappable group)
+      this.boardGroup = new THREE.Group();
+      this.boardGroup.position.set(0, 0, BOARD_CENTER_Z);
+      this.scene.add(this.boardGroup);
+
       const boardGeo = new THREE.BoxGeometry(BOARD_HALF_W * 2, 0.24, BOARD_HALF_D * 2);
       const boardSideMat = new THREE.MeshStandardMaterial({ color: 0x9a6434, roughness: 0.72 });
       const boardTopMat = new THREE.MeshStandardMaterial({
@@ -439,21 +722,148 @@
       const board = new THREE.Mesh(boardGeo, [
         boardSideMat, boardSideMat, boardTopMat, boardSideMat, boardSideMat, boardSideMat
       ]);
-      board.position.set(0, BOARD_TOP_Y - 0.12, BOARD_CENTER_Z);
+      board.position.set(0, BOARD_TOP_Y - 0.12, 0);
       board.castShadow = true;
       board.receiveShadow = true;
-      this.scene.add(board);
+      this.boardGroup.add(board);
 
       // Dark rubber corner feet under cutting board
       const footGeo = new THREE.CylinderGeometry(0.18, 0.2, 0.04, 12);
       const footMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
       [
-        [-2.85, -1.6], [2.85, -1.6], [-2.85, 1.8], [2.85, 1.8]
+        [-2.85, -1.7], [2.85, -1.7], [-2.85, 1.7], [2.85, 1.7]
       ].forEach(([fx, fz]) => {
         const foot = new THREE.Mesh(footGeo, footMat);
         foot.position.set(fx, COUNTER_TOP_Y + 0.01, fz);
-        this.scene.add(foot);
+        this.boardGroup.add(foot);
       });
+
+      // 3D Sizzling Cast-Iron / Non-Stick Frying Pan (swaps in on middle-click)
+      this.panGroup = new THREE.Group();
+      this.panGroup.position.set(0, 0, BOARD_CENTER_Z);
+      this.panGroup.visible = false;
+      this.panGroup.scale.setScalar(0.01);
+      this.scene.add(this.panGroup);
+
+      // Turned skillet profile raised slightly above counter so burner flames sit underneath
+      const panPts = [
+        new THREE.Vector2(0, 0.14),
+        new THREE.Vector2(1.66, 0.14),
+        new THREE.Vector2(1.94, 0.24),
+        new THREE.Vector2(2.24, 0.64),
+        new THREE.Vector2(2.34, 0.7),
+        new THREE.Vector2(2.16, 0.7),
+        new THREE.Vector2(1.85, PAN_FLOOR_Y + 0.06),
+        new THREE.Vector2(1.62, PAN_FLOOR_Y),
+        new THREE.Vector2(0, PAN_FLOOR_Y)
+      ];
+      const panGeo = new THREE.LatheGeometry(panPts, 48);
+      const panMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.36,
+        metalness: 0.68
+      });
+      const panBody = new THREE.Mesh(panGeo, panMat);
+      panBody.castShadow = true;
+      panBody.receiveShadow = true;
+      this.panGroup.add(panBody);
+
+      // Dark matte non-stick interior sear surface
+      const searMat = new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        roughness: 0.44,
+        metalness: 0.35
+      });
+      const searDisc = new THREE.Mesh(new THREE.CircleGeometry(1.62, 42), searMat);
+      searDisc.rotation.x = -Math.PI * 0.5;
+      searDisc.position.y = PAN_FLOOR_Y + 0.005;
+      searDisc.receiveShadow = true;
+      this.panGroup.add(searDisc);
+
+      // Shimmering golden cooking oil layer inside the pan (appears & grows on pressing Q)
+      this.panOilMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.22,
+        roughness: 0.08,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0
+      });
+      this.panOilMesh = new THREE.Mesh(new THREE.CircleGeometry(1.52, 40), this.panOilMat);
+      this.panOilMesh.rotation.x = -Math.PI * 0.5;
+      this.panOilMesh.position.y = PAN_FLOOR_Y + 0.012;
+      this.panOilMesh.scale.setScalar(0.01);
+      this.panOilMesh.visible = false;
+      this.panGroup.add(this.panOilMesh);
+
+      // Soft feathered volumetric gas flames strictly BELOW skillet bottom (no sharp cones!)
+      this.panFlameGroup = new THREE.Group();
+      this.panGroup.add(this.panFlameGroup);
+      this.flameTongues = [];
+      const gasPlumeMat = new THREE.MeshBasicMaterial({
+        map: this.textures.gasJet,
+        transparent: true,
+        opacity: 0.86,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const jetPlaneGeo = new THREE.PlaneGeometry(0.56, 1.05);
+      for (let fi = 0; fi < 16; fi++) {
+        const ang = (fi / 16) * Math.PI * 2;
+        const wrap = new THREE.Group();
+        wrap.position.set(Math.cos(ang) * 1.48, 0.01, Math.sin(ang) * 1.48);
+        wrap.rotation.y = -ang;
+
+        // Crossed horizontal & tilted gas flame plumes peeking smoothly under the skillet rim
+        const plumeA = new THREE.Mesh(jetPlaneGeo, gasPlumeMat);
+        plumeA.rotation.x = Math.PI * 0.5;
+        plumeA.rotation.z = -Math.PI * 0.5;
+        plumeA.position.set(0.48, 0.02, 0);
+        wrap.add(plumeA);
+
+        const plumeB = new THREE.Mesh(jetPlaneGeo, gasPlumeMat);
+        plumeB.rotation.z = -1.42;
+        plumeB.position.set(0.48, 0.03, 0);
+        wrap.add(plumeB);
+
+        this.panFlameGroup.add(wrap);
+        this.flameTongues.push({ wrap, ang, phase: fi * 0.72, baseScale: 0.88 + (fi % 3) * 0.14 });
+      }
+      this.panFireLight = new THREE.PointLight(0xff7a18, 0, 9);
+      this.panFireLight.position.set(0, 0.05, 0);
+      this.panGroup.add(this.panFireLight);
+
+      // Steel collar & ergonomic insulated handle that swivels smoothly toward cursor
+      this.panHandleGroup = new THREE.Group();
+      this.panHandleGroup.rotation.y = -0.36;
+      const collar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.13, 0.36, 14),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.85 })
+      );
+      collar.rotation.z = Math.PI * 0.5 + 0.18;
+      collar.position.set(-2.34, 0.65, 0);
+      collar.castShadow = true;
+      this.panHandleGroup.add(collar);
+
+      const grip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.095, 0.125, 1.48, 16),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72, metalness: 0.12 })
+      );
+      grip.rotation.z = Math.PI * 0.5 + 0.14;
+      grip.position.set(-3.16, 0.8, 0);
+      grip.castShadow = true;
+      this.panHandleGroup.add(grip);
+
+      const endLoop = new THREE.Mesh(
+        new THREE.TorusGeometry(0.07, 0.025, 10, 18),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.8 })
+      );
+      endLoop.rotation.x = Math.PI * 0.5;
+      endLoop.position.set(-3.92, 0.9, 0);
+      this.panHandleGroup.add(endLoop);
+      this.panGroup.add(this.panHandleGroup);
 
       // 3D Turned Porcelain Serving Plate (LatheGeometry)
       const pts = [
@@ -607,10 +1017,11 @@
         stem.position.y = 0.4;
         grp.add(stem);
       } else if (kind === "carrot") {
-        const bodyGeo = new THREE.CylinderGeometry(0.24, 0.05, 1.05, 20);
+        // Real tapered orange carrot: thick rounded shoulder at -X with lush leafy sprigs, pointy tip at +X
+        const bodyGeo = new THREE.CylinderGeometry(0.055, 0.22, 0.96, 22);
         const bodyMat = new THREE.MeshStandardMaterial({
           map: this.textures.carrot,
-          roughness: 0.48
+          roughness: 0.44
         });
         const body = new THREE.Mesh(bodyGeo, bodyMat);
         body.rotation.z = -Math.PI * 0.5;
@@ -618,12 +1029,35 @@
         body.receiveShadow = true;
         grp.add(body);
 
-        const leafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.55 });
-        for (let i = 0; i < 4; i++) {
-          const st = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.32, 6), leafMat);
-          st.position.set(-0.62, (i - 1.5) * 0.05, (i % 2 === 0 ? 1 : -1) * 0.06);
-          st.rotation.z = Math.PI * 0.5 + (i - 1.5) * 0.15;
-          grp.add(st);
+        const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 12), bodyMat);
+        shoulder.position.x = -0.48;
+        shoulder.scale.set(0.45, 1, 1);
+        shoulder.castShadow = true;
+        grp.add(shoulder);
+
+        const tipCap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), bodyMat);
+        tipCap.position.x = 0.48;
+        tipCap.scale.set(1.5, 1, 1);
+        tipCap.castShadow = true;
+        grp.add(tipCap);
+
+        const stemMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.55 });
+        const frondMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.62 });
+        for (let i = 0; i < 5; i++) {
+          const ang = (i / 5) * Math.PI * 2;
+          const oy = Math.sin(ang) * 0.055;
+          const oz = Math.cos(ang) * 0.055;
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.022, 0.34, 8), stemMat);
+          stem.position.set(-0.62, oy * 1.4, oz * 1.4);
+          stem.rotation.set(0, oz * 2.2, Math.PI * 0.5 + oy * 2.2);
+          stem.castShadow = true;
+          grp.add(stem);
+
+          const frond = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), frondMat);
+          frond.position.set(-0.77, oy * 2.2, oz * 2.2);
+          frond.scale.set(1.55, 0.72, 0.85);
+          frond.castShadow = true;
+          grp.add(frond);
         }
       } else if (kind === "onion") {
         const pts = [
@@ -690,6 +1124,156 @@
         );
         stem.position.y = 0.34;
         grp.add(stem);
+      } else if (kind === "broccoli") {
+        const stalkMat = new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.5 });
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.11, 0.48, 16), stalkMat);
+        stalk.rotation.z = -Math.PI * 0.5;
+        stalk.position.x = -0.14;
+        stalk.castShadow = true;
+        grp.add(stalk);
+
+        const headMat = new THREE.MeshStandardMaterial({ map: this.textures.broccoli, roughness: 0.65 });
+        const florets = [
+          [0.14, 0, 0, 0.24], [0.22, 0.14, 0.12, 0.18], [0.22, 0.14, -0.12, 0.18],
+          [0.22, -0.12, 0.14, 0.17], [0.22, -0.12, -0.14, 0.17], [0.32, 0.02, 0, 0.19]
+        ];
+        florets.forEach(([fx, fy, fz, fr]) => {
+          const fl = new THREE.Mesh(new THREE.SphereGeometry(fr, 14, 12), headMat);
+          fl.position.set(fx, fy, fz);
+          fl.castShadow = true;
+          fl.receiveShadow = true;
+          grp.add(fl);
+        });
+      } else if (kind === "corn") {
+        const cobMat = new THREE.MeshStandardMaterial({ map: this.textures.corn, roughness: 0.34 });
+        const cob = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.23, 0.94, 22), cobMat);
+        cob.rotation.z = -Math.PI * 0.5;
+        cob.castShadow = true;
+        cob.receiveShadow = true;
+        grp.add(cob);
+
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 12), cobMat);
+        tip.position.x = 0.47;
+        tip.scale.set(0.9, 1, 1);
+        grp.add(tip);
+
+        const huskMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.48, side: THREE.DoubleSide });
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.3;
+          const husk = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.58, 8, 1, true), huskMat);
+          husk.rotation.z = -Math.PI * 0.5 + Math.sin(a) * 0.18;
+          husk.rotation.y = Math.cos(a) * 0.18;
+          husk.position.set(-0.24, Math.sin(a) * 0.07, Math.cos(a) * 0.07);
+          husk.castShadow = true;
+          grp.add(husk);
+        }
+      } else if (kind === "eggplant") {
+        const pts = [
+          new THREE.Vector2(0, -0.46),
+          new THREE.Vector2(0.16, -0.36),
+          new THREE.Vector2(0.24, -0.05),
+          new THREE.Vector2(0.31, 0.24),
+          new THREE.Vector2(0.25, 0.44),
+          new THREE.Vector2(0, 0.5)
+        ];
+        const geo = new THREE.LatheGeometry(pts, 24);
+        const body = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: this.textures.eggplant, roughness: 0.18 }));
+        body.rotation.z = -Math.PI * 0.5;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        grp.add(body);
+
+        const capMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45 });
+        const calyx = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 6), capMat);
+        calyx.rotation.z = -Math.PI * 0.5;
+        calyx.position.x = -0.44;
+        grp.add(calyx);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.045, 0.18, 8), capMat);
+        stem.rotation.z = Math.PI * 0.42;
+        stem.position.set(-0.58, 0.04, 0);
+        grp.add(stem);
+      } else if (kind === "avocado") {
+        const pts = [
+          new THREE.Vector2(0, -0.42),
+          new THREE.Vector2(0.17, -0.3),
+          new THREE.Vector2(0.26, -0.02),
+          new THREE.Vector2(0.32, 0.2),
+          new THREE.Vector2(0.24, 0.38),
+          new THREE.Vector2(0, 0.43)
+        ];
+        const geo = new THREE.LatheGeometry(pts, 24);
+        const body = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: this.textures.avocado, roughness: 0.58 }));
+        body.rotation.z = -Math.PI * 0.5;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        grp.add(body);
+      } else if (kind === "potato") {
+        const potMat = new THREE.MeshStandardMaterial({ map: this.textures.potato, roughness: 0.72 });
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 22, 16), potMat);
+        body.scale.set(1.25, 0.82, 0.96);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        grp.add(body);
+      } else if (kind === "meat") {
+        // Thick marbled ribeye steak cut slab
+        const sh = new THREE.Shape();
+        sh.moveTo(-0.46, -0.14);
+        sh.bezierCurveTo(-0.52, 0.24, -0.12, 0.34, 0.22, 0.26);
+        sh.bezierCurveTo(0.5, 0.18, 0.54, -0.18, 0.26, -0.28);
+        sh.bezierCurveTo(-0.08, -0.36, -0.4, -0.3, -0.46, -0.14);
+        const geo = new THREE.ExtrudeGeometry(sh, {
+          depth: 0.22,
+          bevelEnabled: true,
+          bevelThickness: 0.04,
+          bevelSize: 0.04,
+          bevelSegments: 3
+        });
+        geo.translate(0, 0, -0.11);
+        geo.rotateX(Math.PI * 0.5);
+        const mat = new THREE.MeshStandardMaterial({ map: this.textures.meat, roughness: 0.34 });
+        const steak = new THREE.Mesh(geo, mat);
+        steak.castShadow = true;
+        steak.receiveShadow = true;
+        grp.add(steak);
+
+        // Cream fat rim cap strip
+        const rimMat = new THREE.MeshStandardMaterial({ color: 0xfef2f2, roughness: 0.45 });
+        const marbling = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), rimMat);
+        marbling.position.set(0.14, 0.11, 0.04);
+        marbling.scale.set(1.8, 0.35, 0.65);
+        grp.add(marbling);
+      } else if (kind === "chicken") {
+        // Golden roasted chicken drumstick lying horizontally with creamy bone knuckle
+        const pts = [
+          new THREE.Vector2(0, -0.44),
+          new THREE.Vector2(0.2, -0.36),
+          new THREE.Vector2(0.27, -0.14),
+          new THREE.Vector2(0.22, 0.08),
+          new THREE.Vector2(0.1, 0.28),
+          new THREE.Vector2(0.055, 0.34),
+          new THREE.Vector2(0, 0.34)
+        ];
+        const skinMat = new THREE.MeshStandardMaterial({ map: this.textures.chicken, roughness: 0.36 });
+        const leg = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), skinMat);
+        leg.rotation.z = -Math.PI * 0.5;
+        leg.position.x = -0.05;
+        leg.castShadow = true;
+        leg.receiveShadow = true;
+        grp.add(leg);
+
+        const boneMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f4, roughness: 0.45 });
+        const boneShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.3, 14), boneMat);
+        boneShaft.rotation.z = -Math.PI * 0.5;
+        boneShaft.position.x = 0.36;
+        boneShaft.castShadow = true;
+        grp.add(boneShaft);
+
+        [-0.04, 0.04].forEach((kz) => {
+          const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), boneMat);
+          knuckle.position.set(0.51, 0, kz);
+          knuckle.castShadow = true;
+          grp.add(knuckle);
+        });
       } else {
         // Lettuce layered crisp sphere
         const mat = new THREE.MeshStandardMaterial({ map: this.textures.lettuce, roughness: 0.52 });
@@ -716,16 +1300,16 @@
       const skinMat = new THREE.MeshStandardMaterial({
         map: skinTex || null,
         color: skinTex ? 0xffffff : cfg.color,
-        roughness: kind === "tomato" || kind === "pepper" ? 0.18 : 0.45
+        roughness: kind === "tomato" || kind === "pepper" || kind === "eggplant" ? 0.18 : 0.45
       });
       const sc = sliceScale || 1;
       const restTiltZ = -sideSign * Math.PI * 0.5;
+      const isLongCyl = kind === "cucumber" || kind === "carrot" || kind === "corn" || kind === "eggplant";
 
       if (isMedallion) {
         // Real 3D flat slice/wedge for cuts 2..5 (round slices for veggies, triangular wedge for cheese)
-        const isLong = kind === "cucumber" || kind === "carrot";
-        const r = (isLong
-          ? (kind === "cucumber" ? 0.23 : 0.2) * Math.max(0.45, sc)
+        const r = (isLongCyl
+          ? (kind === "cucumber" ? 0.23 : kind === "eggplant" ? 0.25 : 0.21) * Math.max(0.45, sc)
           : (kind === "cheese" ? 0.34 : kind === "pepper" ? 0.3 : 0.33) * sc);
         const thick = Math.max(0.06, (kind === "cheese" ? 0.16 : 0.13) * sc);
         const segs = kind === "cheese" ? 3 : (kind === "pepper" ? 8 : 20);
@@ -750,12 +1334,18 @@
 
         grp.userData.baseHalfH = thick * 0.5;
         grp.userData.restRotZ = restTiltZ;
-      } else if (kind === "cucumber" || kind === "carrot") {
+      } else if (isLongCyl) {
         // First cut: two horizontal half-cylinder segments lying naturally on the board
-        const r = (kind === "cucumber" ? 0.23 : 0.2) * Math.max(0.26, sc);
+        const r = (kind === "cucumber" ? 0.23 : kind === "eggplant" ? 0.25 : 0.2) * Math.max(0.26, sc);
         const len = 0.44 * sc;
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r * (kind === "carrot" ? 0.72 : 1), len, 22), skinMat);
-        cyl.rotation.z = Math.PI * 0.5;
+        const outerR = kind === "carrot"
+          ? (sideSign > 0 ? r * 0.36 : r * 0.96)
+          : kind === "eggplant"
+          ? (sideSign > 0 ? r * 1.12 : r * 0.72)
+          : r * 0.94;
+        // Align radiusBottom (=r) at x=0 cut seam and radiusTop (=outerR) at outer tip
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(outerR, r, len, 22), skinMat);
+        cyl.rotation.z = sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
         cyl.position.x = sideSign * len * 0.5;
         cyl.castShadow = true;
         cyl.receiveShadow = true;
@@ -766,12 +1356,12 @@
         cutCap.position.x = sideSign * 0.004;
         grp.add(cutCap);
 
-        const endCap = new THREE.Mesh(new THREE.SphereGeometry(r * (kind === "carrot" ? 0.72 : 0.98), 16, 10), skinMat);
+        const endCap = new THREE.Mesh(new THREE.SphereGeometry(outerR, 16, 10), skinMat);
         endCap.position.x = sideSign * (len - 0.02);
-        endCap.scale.set(0.65, 1, 1);
+        endCap.scale.set(kind === "carrot" && sideSign > 0 ? 1.4 : 0.65, 1, 1);
         grp.add(endCap);
 
-        grp.userData.baseHalfH = r;
+        grp.userData.baseHalfH = Math.max(r, outerR);
         grp.userData.restRotZ = 0;
       } else {
         // First cut: two 3D hemispheres that peel open cleanly cut-face UP onto the board
@@ -818,7 +1408,181 @@
     }
 
     surfaceYAt(wx, wz) {
+      if (this.panMode) {
+        const px = this.panCurX || 0;
+        const pz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+        const d = Math.hypot(wx - px, wz - pz);
+        return d <= 2.15 ? PAN_FLOOR_Y : COUNTER_TOP_Y;
+      }
       return this.isPointOnBoard(wx, wz) ? BOARD_TOP_Y : COUNTER_TOP_Y;
+    }
+
+    toggleFryPan(items) {
+      this.panMode = !this.panMode;
+      this.knifeHeld = false;
+      this.pendingVegDrag = null;
+      this.draggedVegId = null;
+      this.panCurX = 0;
+      this.panCurZ = BOARD_CENTER_Z;
+      this.panTargetX = 0;
+      this.panTargetZ = BOARD_CENTER_Z;
+
+      if (this.panMode) {
+        this.panFlipTimer = 14;
+        if (Array.isArray(items)) {
+          const loose = items.filter((it) => !it.plating && !it.held && !it.thrownByMe);
+          loose.forEach((it, idx) => {
+            const ang = idx * 2.39996 + Math.random() * 0.45;
+            const r = loose.length <= 1 ? 0.15 : 0.32 + (idx / Math.max(1, loose.length - 1)) * 0.95;
+            const tx = Math.cos(ang) * r;
+            const tz = BOARD_CENTER_Z + Math.sin(ang) * r;
+            const entry = this.vegEntries.get(it.id);
+            const flight = 18;
+            if (entry && entry.pieces && (entry.pieces.length > 1 || !entry.pieces[0].isWhole)) {
+              entry.pieces.forEach((hf, pi) => {
+                const subAng = ang + (pi / Math.max(1, entry.pieces.length)) * 1.1;
+                const subR = Math.min(PAN_CONTAIN_R - 0.15, r + (pi % 2) * 0.18);
+                const ptx = Math.cos(subAng) * subR;
+                const ptz = BOARD_CENTER_Z + Math.sin(subAng) * subR;
+                hf.vx = (ptx - hf.mesh.position.x) / flight;
+                hf.vz = (ptz - hf.mesh.position.z) / flight;
+                hf.vy = 0.21 + Math.random() * 0.08;
+              });
+            } else {
+              it.wvx = (tx - (it.wx || 0)) / flight;
+              it.wvz = (tz - (it.wz || BOARD_CENTER_Z)) / flight;
+              it.wvy = 0.24 + Math.random() * 0.07;
+            }
+          });
+        }
+      } else {
+        // Hop ingredients softly back down onto the returning wooden cutting board
+        this.panFlipTimer = 10;
+        if (Array.isArray(items)) {
+          items.forEach((it) => {
+            if (it.plating || it.held || it.thrownByMe) return;
+            const entry = this.vegEntries.get(it.id);
+            if (entry && entry.pieces && (entry.pieces.length > 1 || !entry.pieces[0].isWhole)) {
+              entry.pieces.forEach((hf) => {
+                hf.vy = 0.12 + Math.random() * 0.04;
+              });
+            } else {
+              it.wvy = 0.14 + Math.random() * 0.04;
+            }
+          });
+        }
+      }
+      return this.panMode;
+    }
+
+    triggerPanToss(items) {
+      if (!this.panMode || !Array.isArray(items)) return false;
+      this.panFlipTimer = 20;
+      const pcx = this.panCurX || 0;
+      const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+      const flipAxisBase = new THREE.Vector3(
+        Math.sin(this.panHandleYaw || 0),
+        0,
+        Math.cos(this.panHandleYaw || 0)
+      ).normalize();
+
+      items.forEach((it) => {
+        if (it.plating || it.held || it.thrownByMe) return;
+        const entry = this.vegEntries.get(it.id);
+        if (entry && entry.pieces && (entry.pieces.length > 1 || !entry.pieces[0].isWhole)) {
+          entry.pieces.forEach((hf) => {
+            const curY = hf.mesh.position.y;
+            const headroom = Math.max(0, PAN_MAX_FLIP_Y - curY);
+            if (headroom > 0.25) {
+              const maxVy = Math.sqrt(2 * 0.014 * headroom);
+              const desiredVy = 0.18 + Math.random() * 0.05;
+              hf.vy = Math.max(hf.vy || 0, Math.min(desiredVy, maxVy));
+              if (!hf.airFlipSpin) {
+                hf.airFlipSpin = (Math.random() > 0.45 ? 1 : -1) * (0.28 + Math.random() * 0.14);
+                hf.vryFlip = (Math.random() - 0.5) * 0.06;
+              }
+            }
+            hf.vx += (pcx - hf.mesh.position.x) * 0.04 + (Math.random() - 0.5) * 0.035;
+            hf.vz += (pcz - hf.mesh.position.z) * 0.04 + (Math.random() - 0.5) * 0.035;
+          });
+        } else {
+          const curY = it.wy || PAN_FLOOR_Y;
+          const headroom = Math.max(0, PAN_MAX_FLIP_Y - curY);
+          if (headroom > 0.25) {
+            const maxVy = Math.sqrt(2 * 0.017 * headroom);
+            const desiredVy = 0.21 + Math.random() * 0.04;
+            it.wvy = Math.max(it.wvy || 0, Math.min(desiredVy, maxVy));
+            if (!it.airFlipSpin) {
+              it.airFlipSpin = (Math.random() > 0.45 ? 1 : -1) * (0.28 + Math.random() * 0.12);
+              it.airFlipAxis = flipAxisBase.clone().add(
+                new THREE.Vector3((Math.random() - 0.5) * 0.45, 0, (Math.random() - 0.5) * 0.45)
+              ).normalize();
+            }
+          }
+          it.wvx = (it.wvx || 0) + (pcx - (it.wx || 0)) * 0.04 + (Math.random() - 0.5) * 0.035;
+          it.wvz = (it.wvz || 0) + (pcz - (it.wz || pcz)) * 0.04 + (Math.random() - 0.5) * 0.035;
+        }
+      });
+
+      for (let s = 0; s < 10; s++) {
+        const ang = Math.random() * Math.PI * 2;
+        this.spawnPanFireParticle(
+          pcx + Math.cos(ang) * 2.36,
+          0.16,
+          pcz + Math.sin(ang) * 2.36,
+          1.35,
+          Math.cos(ang) * 0.035,
+          Math.sin(ang) * 0.035,
+          s % 2 === 0
+        );
+      }
+      return true;
+    }
+
+    addCookingOil(items) {
+      if (!this.panMode) return false;
+      this.oilTarget = Math.min(1.0, (this.oilTarget || 0) + 0.55);
+      this.oilPourTimer = 26;
+      this.flameBoost = Math.min(1.8, (this.flameBoost || 0) + 1.15);
+
+      const pcx = this.panCurX || 0;
+      const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+      // Golden oil droplets falling straight into the pan + hot sizzle sparks
+      const oilDropMat = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.35,
+        roughness: 0.1
+      });
+      const dropGeo = new THREE.SphereGeometry(0.06, 8, 8);
+      // Immediate roaring ember + fire burst around the outer pan rim on pouring oil
+      for (let f = 0; f < 24; f++) {
+        const ang = (f / 24) * Math.PI * 2 + Math.random() * 0.25;
+        this.spawnPanFireParticle(
+          pcx + Math.cos(ang) * 2.38,
+          0.16,
+          pcz + Math.sin(ang) * 2.38,
+          1.8,
+          Math.cos(ang) * 0.045,
+          Math.sin(ang) * 0.045,
+          f % 3 === 0
+        );
+      }
+      // Subtle sizzle hop on ingredients inside the oiled pan
+      if (Array.isArray(items)) {
+        items.forEach((it) => {
+          if (it.plating || it.held || it.thrownByMe) return;
+          const entry = this.vegEntries.get(it.id);
+          if (entry && entry.pieces && (entry.pieces.length > 1 || !entry.pieces[0].isWhole)) {
+            entry.pieces.forEach((hf) => {
+              if ((hf.vy || 0) < 0.05) hf.vy = 0.06 + Math.random() * 0.04;
+            });
+          } else if ((it.wvy || 0) < 0.05) {
+            it.wvy = 0.07 + Math.random() * 0.04;
+          }
+        });
+      }
+      return true;
     }
 
     projectWorldToScreen(vec) {
@@ -923,8 +1687,10 @@
           it.wz = pos.z;
           const surfY = this.surfaceYAt(it.wx, it.wz);
           const cfg = VEG_CONFIG[it.kind] || VEG_CONFIG.tomato;
-          it.wy = typeof it.wy === "number" ? it.wy : surfY + cfg.halfH + 0.55;
-          it.wvy = typeof it.wvy === "number" ? it.wvy : 0;
+          it.wy = typeof it.wy === "number" ? it.wy : surfY + cfg.halfH + 1.05;
+          it.wvy = typeof it.wvy === "number" ? it.wvy : -0.02;
+          it.wvx = typeof it.wvx === "number" ? it.wvx : (Math.random() - 0.5) * 0.045;
+          it.wvz = typeof it.wvz === "number" ? it.wvz : (Math.random() - 0.5) * 0.035;
           mesh.position.set(it.wx, it.wy, it.wz);
           mesh.rotation.y = it.rot || 0;
           this.scene.add(mesh);
@@ -1066,20 +1832,133 @@
             pc.mesh.position.set(it.wx, it.wy, it.wz);
             pc.mesh.scale.setScalar(1.08);
           } else {
-            const targetSurf = this.surfaceYAt(it.wx, it.wz) + cfg.halfH;
             if (it.thrownByMe || it.fromFriend) {
               this.stepItemBallistics(it, cfg.halfH);
-            } else {
-              it.wvy = (it.wvy || 0) - 0.011;
-              it.wy = (it.wy || targetSurf + 0.5) + it.wvy;
-              if (it.wy <= targetSurf) {
-                it.wy = targetSurf;
-                it.wvy = Math.abs(it.wvy) > 0.025 ? -it.wvy * 0.36 : 0;
+              pc.mesh.position.set(it.wx, it.wy, it.wz);
+              const spinSpeed = Math.max(-0.22, Math.min(0.22, -(it.vx3d || 0) * 0.45));
+              if (Math.abs(spinSpeed) > 0.002) {
+                pc.mesh.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), spinSpeed));
               }
+            } else {
+              const targetSurf = this.surfaceYAt(it.wx, it.wz) + cfg.halfH;
+              it.wvx = typeof it.wvx === "number" ? it.wvx : 0;
+              it.wvz = typeof it.wvz === "number" ? it.wvz : 0;
+              it.wvy = (typeof it.wvy === "number" ? it.wvy : 0) - 0.017;
+
+              const prevX = it.wx;
+              const prevZ = it.wz;
+              it.wx += it.wvx;
+              it.wz += it.wvz;
+              it.wy = (typeof it.wy === "number" ? it.wy : targetSurf + 0.6) + it.wvy;
+
+              // Keep whole veggies comfortably within visible tabletop bounds
+              if (it.wx < -4.4) {
+                it.wx = -4.4;
+                it.wvx = Math.abs(it.wvx) * 0.45;
+              } else if (it.wx > 4.7) {
+                it.wx = 4.7;
+                it.wvx = -Math.abs(it.wvx) * 0.45;
+              }
+              if (it.wz < -1.85) {
+                it.wz = -1.85;
+                it.wvz = Math.abs(it.wvz) * 0.45;
+              } else if (it.wz > 1.95) {
+                it.wz = 1.95;
+                it.wvz = -Math.abs(it.wvz) * 0.45;
+              }
+
+              const newSurf = this.surfaceYAt(it.wx, it.wz) + cfg.halfH;
+              if (this.panMode && it.wy > PAN_MAX_FLIP_Y + cfg.halfH) {
+                it.wy = PAN_MAX_FLIP_Y + cfg.halfH;
+                if (it.wvy > 0) it.wvy = 0;
+              }
+              if (this.panMode) {
+                // Keep ingredients cradled inside the moving curved skillet walls
+                const pcx = this.panCurX || 0;
+                const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+                const pdx = it.wx - pcx;
+                const pdz = it.wz - pcz;
+                const pr = Math.hypot(pdx, pdz);
+                if (pr > PAN_CONTAIN_R && pr < 2.35) {
+                  const nx = pdx / pr;
+                  const nz = pdz / pr;
+                  it.wx = pcx + nx * PAN_CONTAIN_R;
+                  it.wz = pcz + nz * PAN_CONTAIN_R;
+                  const dot = it.wvx * nx + it.wvz * nz;
+                  if (dot > 0) {
+                    it.wvx -= 1.45 * dot * nx;
+                    it.wvz -= 1.45 * dot * nz;
+                  }
+                }
+              }
+              const isRound = ROLLABLE_SPHERICAL.has(it.kind);
+              const isCyl = ROLLABLE_CYLINDER.has(it.kind);
+              const grounded = it.wy <= newSurf;
+
+              if (grounded) {
+                const impactVy = it.wvy;
+                it.wy = newSurf;
+                it.airFlipSpin = 0;
+                const bounce = isRound ? 0.36 : isCyl ? 0.28 : 0.22;
+                it.wvy = Math.abs(impactVy) > 0.036 ? -impactVy * bounce : 0;
+
+                // Sizzle pop when cooking inside the hot pan
+                const pcx = this.panCurX || 0;
+                const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+                if (this.panMode && Math.hypot(it.wx - pcx, it.wz - pcz) <= PAN_CONTAIN_R + 0.1 && Math.random() < 0.04) {
+                  it.wvy = 0.025 + Math.random() * 0.02;
+                }
+
+                // Subtle real contact kick when hitting board vertically so round items roll naturally
+                if (impactVy < -0.08 && Math.hypot(it.wvx, it.wvz) < 0.015 && (isRound || isCyl)) {
+                  const kickAng = Math.random() * Math.PI * 2;
+                  const kickSpd = 0.02 + Math.random() * 0.018;
+                  it.wvx += Math.cos(kickAng) * kickSpd;
+                  it.wvz += Math.sin(kickAng) * kickSpd;
+                }
+
+                const friction = isRound ? 0.952 : isCyl ? 0.942 : 0.78;
+                it.wvx *= friction;
+                it.wvz *= friction;
+                if (Math.hypot(it.wvx, it.wvz) < 0.001) {
+                  it.wvx = 0;
+                  it.wvz = 0;
+                }
+              } else {
+                // Mid-air skillet flip somersault when tossed in pan + light air drag
+                if (it.airFlipSpin) {
+                  const axis = it.airFlipAxis || new THREE.Vector3(1, 0, 0);
+                  pc.mesh.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, it.airFlipSpin));
+                }
+                it.wvx *= 0.994;
+                it.wvz *= 0.994;
+              }
+
+              const stepX = it.wx - prevX;
+              const stepZ = it.wz - prevZ;
+              const dist = Math.hypot(stepX, stepZ);
+              if (dist > 0.0002) {
+                if (isRound) {
+                  const rollAxis = new THREE.Vector3(stepZ, 0, -stepX).normalize();
+                  pc.mesh.quaternion.premultiply(
+                    new THREE.Quaternion().setFromAxisAngle(rollAxis, dist / Math.max(0.18, cfg.halfH))
+                  );
+                } else if (isCyl) {
+                  // Roll cylinder smoothly around its own barrel axis (never end-over-end headstands)
+                  const axisX = new THREE.Vector3(1, 0, 0).applyQuaternion(pc.mesh.quaternion);
+                  axisX.y = 0;
+                  if (axisX.lengthSq() > 0.0005) {
+                    axisX.normalize();
+                    const perpDist = stepZ * axisX.x - stepX * axisX.z;
+                    pc.mesh.quaternion.premultiply(
+                      new THREE.Quaternion().setFromAxisAngle(axisX, perpDist / Math.max(0.16, cfg.halfH))
+                    );
+                  }
+                }
+              }
+
+              pc.mesh.position.set(it.wx, it.wy, it.wz);
             }
-            pc.mesh.position.set(it.wx, it.wy, it.wz);
-            pc.mesh.rotation.y = it.rot || 0;
-            pc.mesh.rotation.z = (it.thrownByMe || it.fromFriend) ? Math.max(-0.45, Math.min(0.45, -(it.vx3d || 0) * 1.1)) : 0;
             pc.mesh.scale.setScalar(1);
           }
           const scr = this.projectWorldToScreen(pc.mesh.position);
@@ -1126,26 +2005,61 @@
               hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.22;
               hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
             } else {
-              hf.vy -= 0.011;
+              hf.vy -= this.panMode ? 0.014 : 0.011;
               hf.mesh.position.x += hf.vx;
               hf.mesh.position.y += hf.vy;
               hf.mesh.position.z += hf.vz;
-              // Smoothly tip each slice/half onto its stable flat resting side as it lands
-              hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.18;
-              hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.2;
-
+              if (this.panMode && hf.mesh.position.y > PAN_MAX_FLIP_Y + restOffsetY) {
+                hf.mesh.position.y = PAN_MAX_FLIP_Y + restOffsetY;
+                if (hf.vy > 0) hf.vy = 0;
+              }
               const sy = this.surfaceYAt(hf.mesh.position.x, hf.mesh.position.z) + restOffsetY;
+              const isAirFlip = Math.abs(hf.airFlipSpin || 0) > 0.01 && hf.mesh.position.y > sy + 0.05;
+              if (isAirFlip) {
+                hf.mesh.rotation.x += hf.airFlipSpin;
+                hf.mesh.rotation.y += hf.vryFlip || 0.03;
+              } else {
+                const cycles = Math.round(hf.mesh.rotation.x / (Math.PI * 2));
+                const settledTrx = cycles * Math.PI * 2 + trx;
+                hf.mesh.rotation.x += (settledTrx - hf.mesh.rotation.x) * 0.22;
+                hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.22;
+              }
+              if (this.panMode) {
+                const pcx = this.panCurX || 0;
+                const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+                const pdx = hf.mesh.position.x - pcx;
+                const pdz = hf.mesh.position.z - pcz;
+                const pr = Math.hypot(pdx, pdz);
+                if (pr > PAN_CONTAIN_R && pr < 2.35) {
+                  const nx = pdx / pr;
+                  const nz = pdz / pr;
+                  hf.mesh.position.x = pcx + nx * PAN_CONTAIN_R;
+                  hf.mesh.position.z = pcz + nz * PAN_CONTAIN_R;
+                  const dot = hf.vx * nx + hf.vz * nz;
+                  if (dot > 0) {
+                    hf.vx -= 1.4 * dot * nx;
+                    hf.vz -= 1.4 * dot * nz;
+                  }
+                }
+              }
               if (hf.mesh.position.y <= sy) {
                 hf.mesh.position.y = sy;
+                hf.airFlipSpin = 0;
                 hf.vy = Math.abs(hf.vy) > 0.032 ? -hf.vy * 0.24 : 0;
                 hf.vx *= 0.72;
                 hf.vz *= 0.72;
+                const pcx = this.panCurX || 0;
+                const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+                if (this.panMode && Math.hypot(hf.mesh.position.x - pcx, hf.mesh.position.z - pcz) <= PAN_CONTAIN_R + 0.1 && Math.random() < 0.055) {
+                  hf.vy = 0.02 + Math.random() * 0.02;
+                }
                 if (Math.hypot(hf.vx, hf.vz) < 0.001) {
                   hf.vx = 0;
                   hf.vz = 0;
                 }
                 if (Math.abs(hf.vy) < 0.01) {
-                  hf.mesh.rotation.x += (trx - hf.mesh.rotation.x) * 0.35;
+                  const cycles = Math.round(hf.mesh.rotation.x / (Math.PI * 2));
+                  hf.mesh.rotation.x += (cycles * Math.PI * 2 + trx - hf.mesh.rotation.x) * 0.35;
                   hf.mesh.rotation.z += (trz - hf.mesh.rotation.z) * 0.35;
                 }
               }
@@ -1217,14 +2131,227 @@
       }
     }
 
+    spawnPanSteamParticle(wx, wy, wz) {
+      const puffMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.9,
+        transparent: true,
+        opacity: 0.42
+      });
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.08 + Math.random() * 0.05, 8, 8), puffMat);
+      mesh.position.set(wx, wy + 0.08, wz);
+      this.scene.add(mesh);
+      this.particles3D.push({
+        mesh,
+        isSteam: true,
+        vx: (Math.random() - 0.5) * 0.015,
+        vy: 0.024 + Math.random() * 0.016,
+        vz: (Math.random() - 0.5) * 0.015,
+        life: 36 + Math.floor(Math.random() * 14)
+      });
+    }
+
+    spawnPanFireParticle(wx, wy, wz, power, draftX, draftZ, isEmber) {
+      if (this.particles3D.length > 95) return;
+      const mat = new THREE.SpriteMaterial({
+        map: this.textures.flame,
+        color: isEmber ? 0xfef08a : 0xffedd5,
+        transparent: true,
+        opacity: isEmber ? 0.95 : 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(wx, wy, wz);
+      const baseSize = isEmber ? (0.11 + Math.random() * 0.07) : (0.34 + Math.random() * 0.24) * Math.min(1.85, 0.75 + power * 0.45);
+      sprite.scale.set(baseSize, baseSize * (isEmber ? 1 : 1.35), 1);
+      this.scene.add(sprite);
+      const maxLife = isEmber ? (24 + Math.floor(Math.random() * 16)) : (20 + Math.floor(Math.random() * 12));
+      this.particles3D.push({
+        mesh: sprite,
+        isFire: !isEmber,
+        isEmber: !!isEmber,
+        disposeMat: true,
+        baseSize,
+        buoyancy: isEmber ? 0.0012 : (0.0024 + power * 0.0012),
+        seed: Math.random() * Math.PI * 2,
+        vx: (draftX || 0) + (Math.random() - 0.5) * (isEmber ? 0.045 : 0.025),
+        vy: isEmber ? (0.055 + Math.random() * 0.055 * power) : (0.022 + Math.random() * 0.02 * power),
+        vz: (draftZ || 0) + (Math.random() - 0.5) * (isEmber ? 0.045 : 0.025),
+        life: maxLife,
+        maxLife
+      });
+    }
+
     updateAndRender(items, order, mode) {
       if (!this.initialized || !this.active) return;
 
+      // Animate smooth Chopping Board <-> Frying Pan swap + chef pan-toss flip
+      const targetPan = this.panMode ? 1 : 0;
+      this.panAnim += (targetPan - this.panAnim) * 0.16;
+      if (Math.abs(targetPan - this.panAnim) < 0.002) this.panAnim = targetPan;
+
+      if (this.boardGroup) {
+        const tB = Math.max(0, 1 - this.panAnim * 1.65);
+        this.boardGroup.visible = tB > 0.01;
+        if (this.boardGroup.visible) {
+          const easeB = tB * tB * (3 - 2 * tB);
+          this.boardGroup.scale.setScalar(Math.max(0.02, easeB));
+          this.boardGroup.position.y = -(1 - easeB) * 0.45;
+          this.boardGroup.rotation.y = -(1 - easeB) * 0.42;
+        }
+      }
+
+      if (this.panGroup) {
+        const tP = Math.max(0, Math.min(1, (this.panAnim - 0.15) / 0.85));
+        this.panGroup.visible = tP > 0.01;
+        if (this.panGroup.visible) {
+          // Elastic pop-in curve + smooth cursor-following sauté glide & handle aim
+          const inv = 1 - tP;
+          const elastic = 1 + 2.2 * Math.pow(-inv, 3) + 1.2 * Math.pow(-inv, 2);
+          this.panGroup.scale.setScalar(Math.max(0.02, elastic));
+
+          const prevPanX = this.panCurX;
+          const prevPanZ = this.panCurZ;
+          this.panCurX += (this.panTargetX - this.panCurX) * 0.18;
+          this.panCurZ += (this.panTargetZ - this.panCurZ) * 0.18;
+          const panDx = this.panCurX - prevPanX;
+          const panDz = this.panCurZ - prevPanZ;
+          this.panDragLagX += (-panDx * 3.4 - this.panDragLagX) * 0.22;
+          this.panDragLagZ += (-panDz * 3.4 - this.panDragLagZ) * 0.22;
+
+          // Sauté inertia: moving the pan nudges ingredients inside to glide with the skillet
+          if (this.panMode && (Math.abs(panDx) > 0.002 || Math.abs(panDz) > 0.002) && Array.isArray(items)) {
+            items.forEach((it) => {
+              if (it.plating || it.held || it.thrownByMe) return;
+              const entry = this.vegEntries.get(it.id);
+              if (entry && entry.pieces && (entry.pieces.length > 1 || !entry.pieces[0].isWhole)) {
+                entry.pieces.forEach((hf) => {
+                  hf.vx += panDx * 0.45;
+                  hf.vz += panDz * 0.45;
+                });
+              } else {
+                it.wvx = (it.wvx || 0) + panDx * 0.45;
+                it.wvz = (it.wvz || 0) + panDz * 0.45;
+              }
+            });
+          }
+
+          let flipY = -(1 - tP) * 0.42;
+          let flipRotZ = Math.max(-0.14, Math.min(0.14, -panDx * 0.85));
+          let flipRotX = Math.max(-0.12, Math.min(0.12, panDz * 0.85));
+          if (this.panFlipTimer > 0) {
+            this.panFlipTimer -= 1;
+            const ph = this.panFlipTimer / 16;
+            const arc = Math.sin(ph * Math.PI);
+            flipY += arc * 0.22;
+            flipRotZ += arc * -0.14;
+            flipRotX += arc * 0.08;
+          }
+          const introYaw = (1 - tP) * 0.55;
+          this.panGroup.position.set(this.panCurX, flipY, this.panCurZ);
+          this.panGroup.rotation.set(flipRotX, introYaw, flipRotZ);
+
+          if (this.panHandleGroup) {
+            let yawDiff = this.panHandleTargetYaw - introYaw - this.panHandleYaw;
+            while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+            while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+            this.panHandleYaw += yawDiff * 0.26;
+            this.panHandleGroup.rotation.y = this.panHandleYaw;
+          }
+        }
+      }
+
+      if (this.panMode) {
+        this.panSteamTick += 1;
+        // Animate golden cooking oil pool inside pan
+        if (this.oilPourTimer > 0) {
+          this.oilPourTimer -= 1;
+          if (this.oilPourTimer % 2 === 0) {
+            const pcx = this.panCurX || 0;
+            const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
+            const drop = new THREE.Mesh(
+              new THREE.SphereGeometry(0.055, 7, 7),
+              new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.12 })
+            );
+            drop.position.set(pcx + (Math.random() - 0.5) * 0.2, 1.55, pcz + (Math.random() - 0.5) * 0.2);
+            this.scene.add(drop);
+            this.particles3D.push({
+              mesh: drop,
+              vx: (Math.random() - 0.5) * 0.02,
+              vy: -0.07,
+              vz: (Math.random() - 0.5) * 0.02,
+              life: 24
+            });
+          }
+        }
+        this.oilLevel += (this.oilTarget - this.oilLevel) * 0.12;
+        this.flameBoost = Math.max(0, this.flameBoost - 0.008);
+
+        if (this.panOilMesh && this.panOilMat) {
+          this.panOilMesh.visible = this.oilLevel > 0.01;
+          if (this.panOilMesh.visible) {
+            const scOil = 0.25 + this.oilLevel * 0.75 + Math.sin(this.panSteamTick * 0.25) * 0.02;
+            this.panOilMesh.scale.setScalar(scOil);
+            this.panOilMat.opacity = Math.min(0.76, 0.25 + this.oilLevel * 0.55);
+          }
+        }
+
+        // Animate soft physics-driven gas plumes below pan + buoyant rising flames/embers around outer rim
+        const flamePower = 0.65 + this.oilLevel * 0.68 + this.flameBoost * 0.98;
+        const flipGust = this.panFlipTimer > 0 ? Math.sin((this.panFlipTimer / 20) * Math.PI) * 0.45 : 0;
+        if (this.flameTongues && this.flameTongues.length) {
+          this.flameTongues.forEach((ft, idx) => {
+            const flick = 0.84 + Math.sin(this.panSteamTick * 0.44 + ft.phase) * 0.2 + Math.cos(this.panSteamTick * 0.72 + idx) * 0.12;
+            const lagAlong = Math.cos(ft.ang) * this.panDragLagX + Math.sin(ft.ang) * this.panDragLagZ;
+            const lagCross = -Math.sin(ft.ang) * this.panDragLagX + Math.cos(ft.ang) * this.panDragLagZ;
+            const reachOut = Math.max(0.42, (flamePower + flipGust + lagAlong * 0.65) * ft.baseScale * flick);
+            ft.wrap.scale.set(reachOut, 0.72, 0.82 + Math.min(0.65, flamePower * 0.3));
+            ft.wrap.rotation.y = -ft.ang + Math.max(-0.45, Math.min(0.45, lagCross * 0.9));
+          });
+        }
+
+        // Continuously emit buoyant rising fire wisps & sparks strictly outside skillet rim (r >= 2.34)
+        const spawnCount = this.flameBoost > 0.25 ? 3 : (this.panSteamTick % 2 === 0 ? 1 : 0);
+        for (let fp = 0; fp < spawnCount; fp++) {
+          if (Math.random() < Math.min(0.95, 0.45 + flamePower * 0.45)) {
+            const ang = Math.random() * Math.PI * 2;
+            const spawnR = 2.32 + Math.random() * 0.14;
+            const wx = (this.panCurX || 0) + Math.cos(ang) * spawnR;
+            const wz = (typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z) + Math.sin(ang) * spawnR;
+            const isEmber = (this.flameBoost > 0.3 || this.oilLevel > 0.3) && Math.random() < 0.28;
+            this.spawnPanFireParticle(
+              wx,
+              0.14 + Math.random() * 0.08,
+              wz,
+              flamePower + flipGust,
+              Math.cos(ang) * 0.018 + this.panDragLagX * 0.08,
+              Math.sin(ang) * 0.018 + this.panDragLagZ * 0.08,
+              isEmber
+            );
+          }
+        }
+        if (this.panFireLight) {
+          const lightFlicker = 0.92 + Math.sin(this.panSteamTick * 0.55) * 0.1;
+          this.panFireLight.intensity = (0.35 + this.oilLevel * 0.9 + this.flameBoost * 1.85) * lightFlicker;
+        }
+
+        if (this.panSteamTick % 5 === 0 && Array.isArray(items)) {
+          const inPan = items.filter((it) => !it.plating && Math.hypot((it.wx || 0) - this.panCurX, (it.wz || 0) - this.panCurZ) <= PAN_CONTAIN_R + 0.2);
+          if (inPan.length) {
+            const pick = inPan[Math.floor(Math.random() * inPan.length)];
+            this.spawnPanSteamParticle((pick.wx || 0) + (Math.random() - 0.5) * 0.45, PAN_FLOOR_Y + 0.15, (pick.wz || BOARD_CENTER_Z) + (Math.random() - 0.5) * 0.45);
+          }
+        }
+      } else if (this.panFireLight) {
+        this.panFireLight.intensity = 0;
+      }
+
       this.syncItems(items, order, mode);
 
-      // Smoothly move 3D Chef Knife + run chop-down cutting animation
+      // Smoothly move 3D Chef Knife + run chop-down cutting animation (hidden while frying pan is active)
       if (this.knifeGroup) {
-        this.knifeGroup.visible = mode === "cut" || this.knifeHeld;
+        this.knifeGroup.visible = !this.panMode && this.panAnim < 0.25 && (mode === "cut" || this.knifeHeld);
         const dx = this.knifeTargetPos.x - this.knifePrevPos.x;
         const dz = this.knifeTargetPos.z - this.knifePrevPos.z;
         const speed = Math.hypot(dx, dz);
@@ -1253,21 +2380,63 @@
       // 3D particles physics & cleanup
       for (let i = this.particles3D.length - 1; i >= 0; i--) {
         const p = this.particles3D[i];
-        p.vy -= 0.01;
-        p.mesh.position.x += p.vx;
-        p.mesh.position.y += p.vy;
-        p.mesh.position.z += p.vz;
-        const sy = this.surfaceYAt(p.mesh.position.x, p.mesh.position.z) + 0.04;
-        if (p.mesh.position.y <= sy) {
-          p.mesh.position.y = sy;
-          p.vy = -p.vy * 0.35;
-          p.vx *= 0.75;
-          p.vz *= 0.75;
+        if (p.isFire) {
+          // Thermal buoyancy + turbulent curl vortex + pan-wake drag + cooling color gradient
+          p.vy += p.buoyancy;
+          p.vx = p.vx * 0.94 + Math.sin(this.panSteamTick * 0.22 + p.seed) * 0.0022 + (this.panDragLagX || 0) * 0.015;
+          p.vz = p.vz * 0.94 + Math.cos(this.panSteamTick * 0.25 + p.seed * 1.3) * 0.0022 + (this.panDragLagZ || 0) * 0.015;
+          p.mesh.position.x += p.vx;
+          p.mesh.position.y += p.vy;
+          p.mesh.position.z += p.vz;
+          p.life -= 1;
+          const lifeT = Math.max(0, p.life / p.maxLife);
+          const sc = p.baseSize * (0.65 + (1 - lifeT) * 0.55) * Math.min(1, lifeT * 2.2);
+          p.mesh.scale.set(sc, sc * (1.25 + (1 - lifeT) * 0.35), 1);
+          if (p.mesh.material) {
+            p.mesh.material.color.setRGB(1.0, 0.3 + lifeT * 0.65, Math.max(0, (lifeT - 0.55) * 1.7));
+            p.mesh.material.opacity = Math.min(0.85, lifeT * 0.95);
+          }
+        } else if (p.isEmber) {
+          // Spiraling glowing hot sparks rising in the heated updraft
+          p.vy += p.buoyancy;
+          p.vx = p.vx * 0.96 + Math.cos(this.panSteamTick * 0.35 + p.seed) * 0.003;
+          p.vz = p.vz * 0.96 + Math.sin(this.panSteamTick * 0.35 + p.seed) * 0.003;
+          p.mesh.position.x += p.vx;
+          p.mesh.position.y += p.vy;
+          p.mesh.position.z += p.vz;
+          p.life -= 1;
+          const lifeT = Math.max(0, p.life / p.maxLife);
+          const sc = p.baseSize * Math.min(1, lifeT * 2.5);
+          p.mesh.scale.set(sc, sc, 1);
+          if (p.mesh.material) {
+            p.mesh.material.color.setRGB(1.0, 0.45 + lifeT * 0.55, Math.max(0, (lifeT - 0.4) * 1.5));
+            p.mesh.material.opacity = lifeT;
+          }
+        } else if (p.isSteam) {
+          p.mesh.position.x += p.vx;
+          p.mesh.position.y += p.vy;
+          p.mesh.position.z += p.vz;
+          p.mesh.scale.addScalar(0.035);
+          p.life -= 1;
+          if (p.mesh.material) p.mesh.material.opacity = Math.max(0, (p.life / 48) * 0.42);
+        } else {
+          p.vy -= 0.01;
+          p.mesh.position.x += p.vx;
+          p.mesh.position.y += p.vy;
+          p.mesh.position.z += p.vz;
+          const sy = this.surfaceYAt(p.mesh.position.x, p.mesh.position.z) + 0.04;
+          if (p.mesh.position.y <= sy) {
+            p.mesh.position.y = sy;
+            p.vy = -p.vy * 0.35;
+            p.vx *= 0.75;
+            p.vz *= 0.75;
+          }
+          p.life -= 1;
+          if (p.life < 10) p.mesh.scale.setScalar(Math.max(0.05, p.life / 10));
         }
-        p.life -= 1;
-        if (p.life < 10) p.mesh.scale.setScalar(Math.max(0.05, p.life / 10));
         if (p.life <= 0) {
           this.scene.remove(p.mesh);
+          if (p.disposeMat && p.mesh.material) p.mesh.material.dispose();
           this.particles3D.splice(i, 1);
         }
       }
@@ -1386,7 +2555,20 @@
       const hit = this.findClosestPieceHit(pt, items, 0.52);
       const hitItem = hit ? hit.item : null;
 
-      // In toss mode or off-board items, grab immediately for dragging
+      if (this.panMode) {
+        this.panDownPt = { x: pt.x, z: pt.z };
+        // In pan mode: hold-and-drag picks up an ingredient to plate/pass; quick click anywhere on pan flips ALL ingredients!
+        if (hitItem) {
+          this.pendingVegDrag = {
+            id: hitItem.id,
+            offsetX: hitItem.wx - pt.x,
+            offsetZ: hitItem.wz - pt.z
+          };
+        }
+        return { action: "pan_press" };
+      }
+
+      // In toss mode or off-board items, grab hit item directly for dragging
       if (hitItem && (mode === "toss" || !this.isPointOnBoard(hit.pos.x, hit.pos.z))) {
         this.draggedVegId = hitItem.id;
         this.dragVegOffset.set(hitItem.wx - pt.x, 0, hitItem.wz - pt.z);
@@ -1449,12 +2631,22 @@
         }
       }
 
-      // Move knife smoothly without cutting while dragging!
-      this.knifeTargetPos.set(
-        Math.max(-5.2, Math.min(5.2, pt.x)),
-        BOARD_TOP_Y + 0.44,
-        Math.max(-2.4, Math.min(2.5, pt.z))
-      );
+      // Move knife OR swivel/glide Frying Pan handle to follow cursor smoothly!
+      if (this.panMode) {
+        const dx = pt.x - this.panCurX;
+        const dz = pt.z - this.panCurZ;
+        if (Math.hypot(dx, dz) > 0.2) {
+          this.panHandleTargetYaw = Math.atan2(dz, -dx);
+        }
+        this.panTargetX = Math.max(-0.85, Math.min(0.85, pt.x * 0.26));
+        this.panTargetZ = BOARD_CENTER_Z + Math.max(-0.62, Math.min(0.62, (pt.z - BOARD_CENTER_Z) * 0.26));
+      } else {
+        this.knifeTargetPos.set(
+          Math.max(-5.2, Math.min(5.2, pt.x)),
+          BOARD_TOP_Y + 0.44,
+          Math.max(-2.4, Math.min(2.5, pt.z))
+        );
+      }
       return { action: "hover" };
     }
 
@@ -1505,13 +2697,36 @@
               wvy: 0.14
             };
           }
-          it.wvy = -0.015;
+          it.wvx = Math.max(-0.14, Math.min(0.14, vx * 0.68));
+          it.wvz = Math.max(-0.11, Math.min(0.11, vz * 0.68));
+          it.wvy = -0.02;
+          const entry = this.vegEntries.get(it.id);
+          if (entry && entry.pieces && entry.pieces.length > 1) {
+            entry.pieces.forEach((hf) => {
+              hf.vx = it.wvx * (0.85 + Math.random() * 0.3);
+              hf.vz = it.wvz * (0.85 + Math.random() * 0.3);
+              hf.vy = -0.02;
+            });
+          }
           return { action: "drop_veg", item: it };
         }
       }
 
-      // Click-to-cut ONLY when clicking (not dragging) and knife blade touches ingredient!
-      if (wasClick && (mode || this.knifeMode) === "cut") {
+      // Quick click on the Frying Pan flips all ingredients in mid-air!
+      if (wasClick && this.panMode) {
+        const downPt = this.panDownPt;
+        this.panDownPt = null;
+        if (!downPt || Math.hypot(downPt.x - this.panCurX, downPt.z - this.panCurZ) <= 2.95) {
+          if (this.triggerPanToss(items)) {
+            return { action: "pan_toss" };
+          }
+        }
+        return { action: "none" };
+      }
+      this.panDownPt = null;
+
+      // Click-to-cut ONLY when clicking (not dragging) on the cutting board!
+      if (wasClick && !this.panMode && (mode || this.knifeMode) === "cut") {
         const now = performance.now();
         const bladeSeg = this.getBladeSegmentWorld();
         const hit = this.findClosestPieceToSegment(bladeSeg.hx, bladeSeg.hz, bladeSeg.tx, bladeSeg.tz, items, 0.48);
@@ -1541,6 +2756,28 @@
       this.active = !!flag;
       if (this.canvas) this.canvas.hidden = !this.active;
       if (!this.active) {
+        this.panMode = false;
+        this.panAnim = 0;
+        this.panFlipTimer = 0;
+        this.oilLevel = 0;
+        this.oilTarget = 0;
+        this.oilPourTimer = 0;
+        this.flameBoost = 0;
+        if (this.panOilMesh) {
+          this.panOilMesh.visible = false;
+          this.panOilMesh.scale.setScalar(0.01);
+        }
+        if (this.panFireLight) this.panFireLight.intensity = 0;
+        if (this.boardGroup) {
+          this.boardGroup.visible = true;
+          this.boardGroup.scale.setScalar(1);
+          this.boardGroup.position.y = 0;
+          this.boardGroup.rotation.set(0, 0, 0);
+        }
+        if (this.panGroup) {
+          this.panGroup.visible = false;
+          this.panGroup.scale.setScalar(0.01);
+        }
         this.vegEntries.forEach((entry) => {
           if (entry.pieces) entry.pieces.forEach((p) => this.scene.remove(p.mesh));
         });
