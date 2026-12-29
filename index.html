@@ -87,11 +87,11 @@ body {
 
     z-index: 1;
 
-    width: min(1180px, 92%);
+    width: min(1240px, 94%);
 
     margin: auto;
 
-    padding: 30px 0 60px;
+    padding: 16px 0 32px;
 
 }
 
@@ -105,17 +105,17 @@ body {
 
     align-items: center;
 
-    gap: 15px;
+    gap: 11px;
 
-    margin-bottom: 25px;
+    margin-bottom: 12px;
 
 }
 
 .logo {
 
-    width: 54px;
+    width: 40px;
 
-    height: 54px;
+    height: 40px;
 
     display: flex;
 
@@ -123,9 +123,9 @@ body {
 
     justify-content: center;
 
-    border-radius: 16px;
+    border-radius: 12px;
 
-    font-size: 28px;
+    font-size: 21px;
 
     background:
         linear-gradient(
@@ -135,8 +135,8 @@ body {
         );
 
     box-shadow:
-        0 8px 20px
-        rgba(245,166,35,.25);
+        0 6px 16px
+        rgba(245,166,35,.22);
 
 }
 
@@ -144,17 +144,17 @@ body {
 
     margin: 0;
 
-    font-size: 25px;
+    font-size: 20px;
 
 }
 
 .header p {
 
-    margin: 5px 0 0;
+    margin: 2px 0 0;
 
     color: #7d8699;
 
-    font-size: 13px;
+    font-size: 11.5px;
 
 }
 
@@ -166,15 +166,15 @@ body {
 
     display: flex;
 
-    gap: 8px;
+    gap: 6px;
 
     background: rgba(255, 255, 255, 0.94);
 
-    padding: 7px;
+    padding: 5px;
 
-    border-radius: 15px;
+    border-radius: 13px;
 
-    margin-bottom: 22px;
+    margin-bottom: 14px;
 
     border: 1px solid #edf0f5;
 
@@ -194,13 +194,13 @@ body {
 
     color: #737d90;
 
-    padding: 13px 18px;
+    padding: 9px 14px;
 
-    border-radius: 10px;
+    border-radius: 9px;
 
     cursor: pointer;
 
-    font-size: 14px;
+    font-size: 13px;
 
     font-weight: 700;
 
@@ -749,6 +749,14 @@ body {
 
 }
 
+.remarks-value {
+
+    white-space: pre-line;
+
+    line-height: 1.55;
+
+}
+
 .address-container {
 
     display: flex;
@@ -1236,6 +1244,330 @@ body {
 
     background: #dfe4eb;
 
+}
+
+/* =====================================================
+   COMPACT PROJECT QUICK VIEW TAB
+   ===================================================== */
+
+#projectTab .upload-box {
+    border-radius: 15px;
+    padding: 22px 18px;
+}
+
+#projectTab .upload-icon {
+    width: 44px;
+    height: 44px;
+    margin-bottom: 10px;
+    border-radius: 12px;
+    font-size: 22px;
+}
+
+#projectTab .upload-box h2 {
+    font-size: 16px;
+}
+
+#projectTab .upload-box p {
+    font-size: 12px;
+    margin: 4px 0 12px;
+}
+
+#projectTab .upload-button {
+    padding: 9px 16px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    gap: 6px;
+}
+
+#projectTab .drop-text {
+    margin-top: 8px;
+    font-size: 11px;
+}
+
+#projectTab .file-name {
+    margin-top: 8px;
+    font-size: 11.5px;
+}
+
+#projectTab .template-badge {
+    margin-top: 4px;
+    font-size: 10.5px;
+}
+
+/* Slim single-row upload bar once an Excel file is loaded */
+#projectTab.has-loaded .upload-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    border-radius: 12px;
+    text-align: left;
+}
+
+#projectTab.has-loaded .upload-box p,
+#projectTab.has-loaded .upload-box .drop-text {
+    display: none;
+}
+
+#projectTab.has-loaded .upload-icon {
+    order: 1;
+    width: 30px;
+    height: 30px;
+    margin: 0;
+    border-radius: 8px;
+    font-size: 15px;
+    flex-shrink: 0;
+}
+
+#projectTab.has-loaded .upload-box h2 {
+    order: 2;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+#projectTab.has-loaded .file-name {
+    order: 3;
+    margin: 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #172033;
+    background: #f1f4f9;
+    padding: 3px 9px;
+    border-radius: 6px;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#projectTab.has-loaded .template-badge {
+    order: 4;
+    margin: 0 auto 0 0;
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+#projectTab.has-loaded .upload-button {
+    order: 5;
+    padding: 7px 13px;
+    font-size: 12px;
+    border-radius: 8px;
+    flex-shrink: 0;
+}
+
+#projectTab #dashboard {
+    margin-top: 10px;
+}
+
+#projectTab .project-header {
+    border-radius: 13px;
+    padding: 11px 16px;
+    margin-bottom: 10px;
+}
+
+#projectTab .project-header h2 {
+    font-size: 16px;
+    margin: 0 0 2px;
+}
+
+#projectTab .project-header p {
+    font-size: 11.5px;
+}
+
+#projectTab .status {
+    padding: 5px 10px;
+    font-size: 10px;
+    gap: 5px;
+}
+
+#projectTab .status-dot {
+    width: 6px;
+    height: 6px;
+}
+
+#projectTab .stats {
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+#projectTab .stat {
+    border-radius: 12px;
+    padding: 10px 14px;
+}
+
+#projectTab .stat-label {
+    font-size: 10px;
+    margin-bottom: 3px;
+}
+
+#projectTab .stat-value {
+    font-size: 20px;
+    line-height: 1.15;
+}
+
+#projectTab .stat-unit {
+    font-size: 11.5px;
+}
+
+#projectTab .grid {
+    gap: 10px;
+}
+
+#projectTab .card {
+    border-radius: 13px;
+    padding: 12px 14px;
+}
+
+#projectTab .card-title {
+    gap: 9px;
+    margin-bottom: 9px;
+}
+
+#projectTab .card-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    font-size: 15px;
+    flex-shrink: 0;
+}
+
+#projectTab .card-title h3 {
+    font-size: 13.5px;
+    line-height: 1.2;
+}
+
+#projectTab .card-title span {
+    margin-top: 1px;
+    font-size: 10px;
+}
+
+#projectTab .info-grid {
+    gap: 8px;
+}
+
+#projectTab .card.full > .info-grid {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+#projectTab .info {
+    padding: 8px 10px;
+    border-radius: 9px;
+}
+
+#projectTab .info-with-action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+#projectTab .info-content {
+    min-width: 0;
+    flex: 1;
+}
+
+#projectTab .info-action-link {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: #ffffff;
+    border: 1px solid #dfe4ee;
+    color: #172033;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    flex-shrink: 0;
+    transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease;
+}
+
+#projectTab .info-action-link:hover {
+    background: #172033;
+    color: #ffffff;
+    border-color: #172033;
+    transform: translateY(-1px);
+}
+
+#projectTab .info-action-link.is-disabled {
+    opacity: 0.35;
+    pointer-events: none;
+}
+
+#projectTab .info-label {
+    font-size: 9.5px;
+    margin-bottom: 2px;
+}
+
+#projectTab .info-value {
+    font-size: 12.5px;
+    line-height: 1.3;
+}
+
+#projectTab .remarks-value {
+    line-height: 1.4;
+}
+
+#projectTab .address-container {
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 9px;
+}
+
+#projectTab .address-container .address {
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+#projectTab .map-btn {
+    padding: 7px 12px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    gap: 6px;
+}
+
+#projectTab .addon-grid {
+    gap: 7px;
+}
+
+#projectTab .addon-card-item {
+    padding: 7px 10px;
+    border-radius: 9px;
+    gap: 8px;
+}
+
+#projectTab .addon-item-left {
+    gap: 8px;
+}
+
+#projectTab .addon-item-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    font-size: 13px;
+}
+
+#projectTab .addon-item-label {
+    font-size: 11.5px;
+}
+
+#projectTab .addon-item-sub {
+    font-size: 9px;
+    margin-top: 1px;
+}
+
+#projectTab .addon-badge {
+    padding: 3px 8px;
+    font-size: 10.5px;
+    gap: 4px;
+}
+
+#projectTab .reset-button {
+    margin-top: 10px;
+    padding: 9px 14px;
+    border-radius: 9px;
+    font-size: 12.5px;
 }
 
 /* =====================================================
@@ -1932,9 +2264,16 @@ body {
 
     }
 
-    .info-grid {
+    .info-grid,
+    #projectTab .card.full > .info-grid {
 
         grid-template-columns: 1fr;
+
+    }
+
+    #projectTab.has-loaded .file-name {
+
+        max-width: 100%;
 
     }
 
@@ -4129,6 +4468,41 @@ body.prank-shake {
 
         </div>
 
+
+        <div class="info info-with-action">
+
+            <div class="info-content">
+
+                <div class="info-label">
+                    Module Panel
+                </div>
+
+                <div
+                    class="info-value"
+                    id="modulePanel"
+                >
+                    -
+                </div>
+
+            </div>
+
+            <a
+                id="modulePanelSearchLink"
+                class="info-action-link is-disabled"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Search model panel on Google"
+                aria-label="Search model panel on Google"
+            >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 17L17 7"/>
+                    <path d="M8 7h9v9"/>
+                </svg>
+            </a>
+
+        </div>
+
     </div>
 
 </div>
@@ -4175,18 +4549,37 @@ body.prank-shake {
         </div>
 
 
-        <div class="info">
+        <div class="info info-with-action">
 
-            <div class="info-label">
-                Inverter Model
+            <div class="info-content">
+
+                <div class="info-label">
+                    Inverter Model
+                </div>
+
+                <div
+                    class="info-value"
+                    id="inverterModel"
+                >
+                    -
+                </div>
+
             </div>
 
-            <div
-                class="info-value"
-                id="inverterModel"
+            <a
+                id="inverterModelSearchLink"
+                class="info-action-link is-disabled"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Search inverter model on Google"
+                aria-label="Search inverter model on Google"
             >
-                -
-            </div>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 17L17 7"/>
+                    <path d="M8 7h9v9"/>
+                </svg>
+            </a>
 
         </div>
 
@@ -4284,18 +4677,37 @@ body.prank-shake {
         </div>
 
 
-        <div class="info">
+        <div class="info info-with-action">
 
-            <div class="info-label">
-                Battery Model / Capacity
+            <div class="info-content">
+
+                <div class="info-label">
+                    Battery Model / Capacity
+                </div>
+
+                <div
+                    class="info-value"
+                    id="batteryModel"
+                >
+                    -
+                </div>
+
             </div>
 
-            <div
-                class="info-value"
-                id="batteryModel"
+            <a
+                id="batteryModelSearchLink"
+                class="info-action-link is-disabled"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Search battery model on Google"
+                aria-label="Search battery model on Google"
             >
-                -
-            </div>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 17L17 7"/>
+                    <path d="M8 7h9v9"/>
+                </svg>
+            </a>
 
         </div>
 
@@ -4408,6 +4820,47 @@ body.prank-shake {
             <div class="addon-item-status" id="addonBatteryStand">
                 <span class="addon-badge badge-none">-</span>
             </div>
+        </div>
+
+    </div>
+
+</div>
+
+
+<div class="card full">
+
+    <div class="card-title">
+
+        <div class="card-icon">
+            📝
+        </div>
+
+        <div>
+
+            <h3>
+                Remarks
+            </h3>
+
+            <span>
+                SECTION 7: MISC
+            </span>
+
+        </div>
+
+    </div>
+
+
+    <div class="info">
+
+        <div class="info-label">
+            MISC / REMARKS
+        </div>
+
+        <div
+            class="info-value remarks-value"
+            id="remarksText"
+        >
+            -
         </div>
 
     </div>
@@ -5403,7 +5856,7 @@ async function processExcelFile(file)
 
         const dashEl = document.getElementById("dashboard");
         dashEl.style.display = "block";
-        dashEl.scrollIntoView({ behavior: "smooth" });
+        document.getElementById("projectTab")?.classList.add("has-loaded");
     } catch (error) {
         console.error("Excel reading error:", error);
         showError("Cannot read Excel file: " + error.message);
@@ -5818,6 +6271,36 @@ function extractProjectData(
     }
 
 
+    let modulePanel =
+        findValueNextToAnyLabel(
+            sheet,
+            [
+
+                "MODULE PANEL",
+                "PV MODULE PANEL",
+                "PANEL MODEL",
+                "SOLAR PANEL",
+                "MODULE MODEL",
+                "PV MODULE'S MODEL",
+                "PV MODULE MODEL"
+
+            ]
+        );
+
+
+    if (modulePanel === "-") {
+
+        modulePanel =
+            readFirstAvailable(
+                sheet,
+                [
+                    "C46"
+                ]
+            );
+
+    }
+
+
     let modulePower =
         findValueNextToAnyLabel(
             sheet,
@@ -6196,6 +6679,8 @@ function extractProjectData(
             );
     }
 
+    const remarks = findSection7Remarks(sheet);
+
 
     return {
 
@@ -6219,6 +6704,9 @@ function extractProjectData(
 
         moduleBrand:
             cleanValue(moduleBrand),
+
+        modulePanel:
+            cleanValue(modulePanel),
 
         modulePower:
             cleanValue(modulePower),
@@ -6263,7 +6751,10 @@ function extractProjectData(
             cleanValue(addonRsd),
 
         addonBatteryStand:
-            cleanValue(addonBatteryStand)
+            cleanValue(addonBatteryStand),
+
+        remarks:
+            cleanValue(remarks)
 
     };
 
@@ -6980,6 +7471,17 @@ function displayProjectData(data)
     );
 
     setText(
+        "modulePanel",
+        data.modulePanel
+    );
+
+    updateGoogleSearchLink(
+        "modulePanelSearchLink",
+        data.modulePanel,
+        "No model panel to search"
+    );
+
+    setText(
         "inverterBrand",
         data.inverterBrand
     );
@@ -6987,6 +7489,12 @@ function displayProjectData(data)
     setText(
         "inverterModel",
         data.inverterModel
+    );
+
+    updateGoogleSearchLink(
+        "inverterModelSearchLink",
+        data.inverterModel,
+        "No inverter model to search"
     );
 
     setText(
@@ -7020,6 +7528,12 @@ function displayProjectData(data)
         data.batteryModel
     );
 
+    updateGoogleSearchLink(
+        "batteryModelSearchLink",
+        data.batteryModel,
+        "No battery model to search"
+    );
+
     setText(
         "batteryQty",
         data.batteryQuantity
@@ -7048,6 +7562,11 @@ function displayProjectData(data)
     renderAddonStatus(
         "addonBatteryStand",
         data.addonBatteryStand
+    );
+
+    setText(
+        "remarksText",
+        data.remarks
     );
 
 }
@@ -7831,8 +8350,76 @@ function findAddonValue(sheet, addonType)
 
 
 /* ============================================================
-   FIND VALUE NEAR LABEL
+   FIND SECTION 7 REMARKS (BELOW "SECTION 7: MISC")
    ============================================================ */
+
+function findSection7Remarks(sheet)
+{
+    if (!sheet || !sheet["!ref"]) return "-";
+
+    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    let sectionRow = -1;
+    let sectionCol = 1;
+
+    for (let row = range.s.r; row <= range.e.r; row++) {
+        for (let col = range.s.c; col <= Math.min(range.e.c, 6); col++) {
+            const addr = XLSX.utils.encode_cell({ r: row, c: col });
+            const cell = sheet[addr];
+            if (!cell) continue;
+            const raw = readCellObject(cell);
+            if (/^SECTION\s*7\b/i.test(raw)) {
+                sectionRow = row;
+                sectionCol = col;
+                break;
+            }
+        }
+        if (sectionRow !== -1) break;
+    }
+
+    if (sectionRow === -1) return "-";
+
+    const remarks = [];
+    const seen = new Set();
+    const maxScanRow = Math.min(range.e.r, sectionRow + 6);
+    for (let row = sectionRow + 1; row <= maxScanRow; row++) {
+        let rowLabel = "";
+        let labelCol = sectionCol;
+        const maxLabelCol = Math.min(range.e.c, Math.max(sectionCol, 1));
+        for (let lc = range.s.c; lc <= maxLabelCol; lc++) {
+            const lAddr = XLSX.utils.encode_cell({ r: row, c: lc });
+            const lVal = readCellObject(sheet[lAddr]);
+            if (lVal && lVal !== "-") {
+                rowLabel = normalizeLabel(lVal);
+                labelCol = lc;
+                break;
+            }
+        }
+
+        if (
+            /^SECTION\s*8\b/i.test(rowLabel) ||
+            rowLabel === "DATE" ||
+            rowLabel.startsWith("BD NAME") ||
+            rowLabel.startsWith("QUOTATION REF")
+        ) {
+            break;
+        }
+
+        const valStartCol = Math.max(sectionCol + 1, labelCol + 1);
+        for (let c = valStartCol; c <= Math.min(range.e.c, valStartCol + 7); c++) {
+            const valAddr = XLSX.utils.encode_cell({ r: row, c: c });
+            const val = readCellObject(sheet[valAddr]);
+            if (val && val !== "-" && !isDisallowedLabelValue(val)) {
+                const cleaned = String(val).trim();
+                if (cleaned && !seen.has(cleaned)) {
+                    seen.add(cleaned);
+                    remarks.push(cleaned);
+                }
+            }
+        }
+    }
+
+    return remarks.length > 0 ? remarks.join("\n") : "-";
+}
 
 function findValueNearLabel(
     sheet,
@@ -8276,6 +8863,55 @@ function setText(
 
 
 /* ============================================================
+   UPDATE GOOGLE SEARCH LINK
+   ============================================================ */
+
+function updateGoogleSearchLink(
+    linkId,
+    value,
+    emptyTitle
+)
+{
+
+    const linkEl =
+        document.getElementById(
+            linkId
+        );
+
+
+    if (!linkEl) {
+        return;
+    }
+
+
+    const cleanQuery =
+        value &&
+        value !== "-"
+            ? String(value).trim()
+            : "";
+
+
+    if (!cleanQuery) {
+        linkEl.href = "#";
+        linkEl.title = emptyTitle || "Nothing to search";
+        linkEl.classList.add("is-disabled");
+        return;
+    }
+
+
+    linkEl.href =
+        "https://www.google.com/search?q=" +
+        encodeURIComponent(cleanQuery);
+
+    linkEl.title =
+        'Search "' + cleanQuery + '" on Google (new tab)';
+
+    linkEl.classList.remove("is-disabled");
+
+}
+
+
+/* ============================================================
    ESCAPE HTML UTILITY
    ============================================================ */
 
@@ -8389,6 +9025,8 @@ function resetDashboard()
     ).style.display =
         "none";
 
+    document.getElementById("projectTab")?.classList.remove("has-loaded");
+
 
     document.getElementById(
         "excelFile"
@@ -8409,11 +9047,18 @@ function resetDashboard()
 
 
     setText("inverterQty", "-");
+    setText("inverterModel", "-");
+    updateGoogleSearchLink("inverterModelSearchLink", "-", "No inverter model to search");
+    setText("modulePanel", "-");
+    updateGoogleSearchLink("modulePanelSearchLink", "-", "No model panel to search");
+    setText("batteryModel", "-");
+    updateGoogleSearchLink("batteryModelSearchLink", "-", "No battery model to search");
     renderAddonStatus("addonBusbar", "-");
     renderAddonStatus("addonOptimizer", "-");
     renderAddonStatus("addonBallast", "-");
     renderAddonStatus("addonRsd", "-");
     renderAddonStatus("addonBatteryStand", "-");
+    setText("remarksText", "-");
 
 
     hideError();
