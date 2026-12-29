@@ -611,6 +611,10 @@
       this.panOilMat = null;
       this.panFlameGroup = null;
       this.panFireLight = null;
+      this.sharedSteamGeo = null;
+      this.sharedOilDropGeo = null;
+      this.sharedChopGeo = null;
+      this.dirtyFrames = 14;
     }
 
     init() {
@@ -623,7 +627,7 @@
       } catch (_) {
         return false;
       }
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       this.renderer.setSize(w, h, false);
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -639,6 +643,9 @@
 
       this.raycaster = new THREE.Raycaster();
       this.dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_TOP_Y);
+      this.sharedSteamGeo = new THREE.SphereGeometry(0.085, 8, 8);
+      this.sharedOilDropGeo = new THREE.SphereGeometry(0.055, 7, 7);
+      this.sharedChopGeo = new THREE.SphereGeometry(0.055, 8, 8);
 
       this.buildLights();
       this.buildTexturesAndMaterials();
@@ -646,6 +653,7 @@
       this.buildKnife();
 
       this.initialized = true;
+      this.dirtyFrames = 14;
       return true;
     }
 
@@ -656,8 +664,8 @@
       const key = new THREE.DirectionalLight(0xfffbeb, 1.38);
       key.position.set(-4.2, 9.2, 4.6);
       key.castShadow = true;
-      key.shadow.mapSize.width = 2048;
-      key.shadow.mapSize.height = 2048;
+      key.shadow.mapSize.width = 1024;
+      key.shadow.mapSize.height = 1024;
       key.shadow.camera.near = 1;
       key.shadow.camera.far = 24;
       key.shadow.camera.left = -7;
@@ -1418,6 +1426,7 @@
     }
 
     toggleFryPan(items) {
+      this.wakeRender(28);
       this.panMode = !this.panMode;
       this.knifeHeld = false;
       this.pendingVegDrag = null;
@@ -1477,6 +1486,7 @@
 
     triggerPanToss(items) {
       if (!this.panMode || !Array.isArray(items)) return false;
+      this.wakeRender(28);
       this.panFlipTimer = 20;
       const pcx = this.panCurX || 0;
       const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
@@ -1541,6 +1551,7 @@
 
     addCookingOil(items) {
       if (!this.panMode) return false;
+      this.wakeRender(32);
       this.oilTarget = Math.min(1.0, (this.oilTarget || 0) + 0.55);
       this.oilPourTimer = 26;
       this.flameBoost = Math.min(1.8, (this.flameBoost || 0) + 1.15);
@@ -2114,7 +2125,7 @@
         color: new THREE.Color(cfg.splash),
         roughness: 0.2
       });
-      const pGeo = new THREE.SphereGeometry(0.055, 8, 8);
+      const pGeo = this.sharedChopGeo || new THREE.SphereGeometry(0.055, 8, 8);
       for (let i = 0; i < 18; i++) {
         const mesh = new THREE.Mesh(pGeo, pMat);
         mesh.position.set(wx, wy + 0.15, wz);
@@ -2123,6 +2134,7 @@
         this.scene.add(mesh);
         this.particles3D.push({
           mesh,
+          disposeMat: i === 0,
           vx: Math.cos(a) * spd,
           vy: 0.07 + Math.random() * 0.13,
           vz: Math.sin(a) * spd,
@@ -2138,12 +2150,14 @@
         transparent: true,
         opacity: 0.42
       });
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.08 + Math.random() * 0.05, 8, 8), puffMat);
+      const mesh = new THREE.Mesh(this.sharedSteamGeo || new THREE.SphereGeometry(0.085, 8, 8), puffMat);
+      mesh.scale.setScalar(0.85 + Math.random() * 0.5);
       mesh.position.set(wx, wy + 0.08, wz);
       this.scene.add(mesh);
       this.particles3D.push({
         mesh,
         isSteam: true,
+        disposeMat: true,
         vx: (Math.random() - 0.5) * 0.015,
         vy: 0.024 + Math.random() * 0.016,
         vz: (Math.random() - 0.5) * 0.015,
@@ -2183,8 +2197,42 @@
       });
     }
 
+    wakeRender(frames) {
+      this.dirtyFrames = Math.max(this.dirtyFrames || 0, frames || 8);
+    }
+
+    isIdle(items) {
+      if (!this.initialized || !this.active) return true;
+      if (this.panMode || this.panAnim > 0.002 || this.knifeChopTimer > 0 || this.panFlipTimer > 0 || this.oilPourTimer > 0) return false;
+      if (this.draggedVegId !== null || this.particles3D.length > 0 || this.dirtyFrames > 0) return false;
+      if (this.knifeGroup) {
+        const kx = Math.abs(this.knifeTargetPos.x - this.knifeGroup.position.x);
+        const kz = Math.abs(this.knifeTargetPos.z - this.knifeGroup.position.z);
+        const kyDiff = Math.abs((this.knifeHeld ? BOARD_TOP_Y + 0.44 : BOARD_TOP_Y + 0.68) - this.knifeGroup.position.y);
+        if (kx > 0.003 || kz > 0.003 || kyDiff > 0.003) return false;
+      }
+      if (Array.isArray(items)) {
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          if (!this.vegEntries.has(it.id)) return false;
+          if (it.plating || it.held || it.thrownByMe || it.fromFriend) return false;
+          if (Math.abs(it.wvx || 0) > 0.001 || Math.abs(it.wvy || 0) > 0.001 || Math.abs(it.wvz || 0) > 0.001) return false;
+          const entry = this.vegEntries.get(it.id);
+          if (entry && entry.pieces) {
+            for (let p = 0; p < entry.pieces.length; p++) {
+              const pc = entry.pieces[p];
+              if (Math.abs(pc.vx || 0) > 0.001 || Math.abs(pc.vy || 0) > 0.001 || Math.abs(pc.vz || 0) > 0.001) return false;
+            }
+          }
+        }
+      }
+      return true;
+    }
+
     updateAndRender(items, order, mode) {
       if (!this.initialized || !this.active) return;
+      if (this.dirtyFrames > 0) this.dirtyFrames -= 1;
+      if (this.isIdle(items)) return;
 
       // Animate smooth Chopping Board <-> Frying Pan swap + chef pan-toss flip
       const targetPan = this.panMode ? 1 : 0;
@@ -2271,13 +2319,14 @@
             const pcx = this.panCurX || 0;
             const pcz = typeof this.panCurZ === "number" ? this.panCurZ : BOARD_CENTER_Z;
             const drop = new THREE.Mesh(
-              new THREE.SphereGeometry(0.055, 7, 7),
+              this.sharedOilDropGeo || new THREE.SphereGeometry(0.055, 7, 7),
               new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.12 })
             );
             drop.position.set(pcx + (Math.random() - 0.5) * 0.2, 1.55, pcz + (Math.random() - 0.5) * 0.2);
             this.scene.add(drop);
             this.particles3D.push({
               mesh: drop,
+              disposeMat: true,
               vx: (Math.random() - 0.5) * 0.02,
               vy: -0.07,
               vz: (Math.random() - 0.5) * 0.02,
@@ -2446,6 +2495,7 @@
 
     rotateKnife(deltaRad) {
       this.userKnifeYaw = (this.userKnifeYaw || 2.38) + deltaRad;
+      this.wakeRender(10);
     }
 
     getBladeSegmentWorld() {
@@ -2545,6 +2595,7 @@
 
     handlePointerDown(clientX, clientY, items, mode) {
       if (!this.initialized) return { action: "none" };
+      this.wakeRender(16);
       this.downScreenPos = { x: clientX, y: clientY };
       this.didDrag = false;
       this.pendingVegDrag = null;
@@ -2594,6 +2645,7 @@
 
     handlePointerMove(clientX, clientY, items, mode) {
       if (!this.initialized) return { action: "none" };
+      this.wakeRender(12);
       if (this.downScreenPos && !this.didDrag) {
         if (Math.hypot(clientX - this.downScreenPos.x, clientY - this.downScreenPos.y) >= 8) {
           this.didDrag = true;
@@ -2651,6 +2703,7 @@
     }
 
     handlePointerUp(items, mode) {
+      this.wakeRender(20);
       const wasClick = !this.didDrag;
       this.knifeHeld = false;
       this.pendingVegDrag = null;
@@ -2784,9 +2837,13 @@
         this.vegEntries.clear();
         this.plateMeshes.forEach((m) => this.scene.remove(m));
         this.plateMeshes = [];
-        this.particles3D.forEach((p) => this.scene.remove(p.mesh));
+        this.particles3D.forEach((p) => {
+          this.scene.remove(p.mesh);
+          if (p.disposeMat && p.mesh.material) p.mesh.material.dispose();
+        });
         this.particles3D = [];
       } else {
+        this.wakeRender(18);
         this.resize();
       }
     }
@@ -2798,6 +2855,32 @@
       this.camera.aspect = w / Math.max(1, h);
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h, false);
+      this.wakeRender(6);
+    }
+
+    destroy() {
+      this.setActive(false);
+      if (this.scene) {
+        this.scene.traverse((obj) => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            mats.forEach((m) => { if (m && m.dispose) m.dispose(); });
+          }
+        });
+      }
+      Object.keys(this.textures || {}).forEach((k) => {
+        const val = this.textures[k];
+        if (val && val.dispose) val.dispose();
+        else if (val && typeof val === "object") {
+          Object.keys(val).forEach((sub) => { if (val[sub] && val[sub].dispose) val[sub].dispose(); });
+        }
+      });
+      if (this.renderer) {
+        this.renderer.dispose();
+        this.renderer = null;
+      }
+      this.initialized = false;
     }
   }
 

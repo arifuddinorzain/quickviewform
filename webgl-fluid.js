@@ -39,7 +39,7 @@ function resizeCanvas() {
 }
 
 function scaleByPixelRatio(input) {
-  let pixelRatio = window.devicePixelRatio || 1;
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   return Math.floor(input * pixelRatio);
 }
 
@@ -113,7 +113,11 @@ function runSimulation(config) {
 
   if (isMobile()) {
     config.DYE_RESOLUTION = 512;
+  } else {
+    config.DYE_RESOLUTION = Math.min(config.DYE_RESOLUTION || 768, 768);
   }
+  config.PRESSURE_ITERATIONS = Math.min(config.PRESSURE_ITERATIONS || 14, 14);
+  config.SUNRAYS_RESOLUTION = Math.min(config.SUNRAYS_RESOLUTION || 128, 128);
   if (!ext.supportLinearFiltering) {
     config.DYE_RESOLUTION = 512;
     config.SHADING = false;
@@ -1315,25 +1319,77 @@ function runSimulation(config) {
 
   updateKeywords();
   initFramebuffers();
-  multipleSplats(parseInt(Math.random() * 20) + 5);
+  multipleSplats(parseInt(Math.random() * 14) + 5);
+
+  const IDLE_SLEEP_MS = 3800;
+  let rafId = null;
+  let pausedByGame = false;
+  let needsStaticRedraw = false;
+  let lastUpdateTime = Date.now();
+  let lastActivityAt = performance.now();
+  let colorUpdateTimer = 0.0;
+
+  function stopFluidLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function wakeFluidLoop(markActive) {
+    if (markActive !== false) {
+      lastActivityAt = performance.now();
+    }
+    if (document.hidden || config.PAUSED || pausedByGame) return;
+    if (rafId === null) {
+      lastUpdateTime = Date.now();
+      rafId = requestAnimationFrame(update);
+    }
+  }
 
   window.fluidSplatBurst = (amount = 10) => {
     splatStack.push(amount);
+    wakeFluidLoop(true);
   };
 
-  let lastUpdateTime = Date.now();
-  let colorUpdateTimer = 0.0;
-  update();
+  window.setFluidPausedForGame = (flag) => {
+    pausedByGame = !!flag;
+    if (pausedByGame) {
+      stopFluidLoop();
+    } else {
+      needsStaticRedraw = true;
+      wakeFluidLoop(false);
+    }
+  };
 
   function update() {
+    rafId = null;
+    if (document.hidden || config.PAUSED || pausedByGame) return;
+
     const dt = calcDeltaTime();
-    if (resizeCanvas()) initFramebuffers();
+    if (resizeCanvas()) {
+      initFramebuffers();
+      needsStaticRedraw = true;
+    }
+
+    const nowPerf = performance.now();
+    const idleElapsed = nowPerf - lastActivityAt;
+    const hasPendingSplats = splatStack.length > 0;
+
     updateColors(dt);
     applyInputs();
-    if (!config.PAUSED) step(dt);
+    step(dt);
     render(null);
-    requestAnimationFrame(update);
+
+    if (!hasPendingSplats && idleElapsed >= IDLE_SLEEP_MS && !needsStaticRedraw) {
+      // Dye and velocity have decayed; sleep rAF loop completely for 0% idle GPU/CPU
+      return;
+    }
+    needsStaticRedraw = false;
+    rafId = requestAnimationFrame(update);
   }
+
+  wakeFluidLoop(true);
 
   function calcDeltaTime() {
     let now = Date.now();
@@ -1669,8 +1725,13 @@ function runSimulation(config) {
     return radius;
   }
 
+  const fluidEventsAc = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const listenerOpts = fluidEventsAc ? { signal: fluidEventsAc.signal } : undefined;
+  const passiveOpts = fluidEventsAc ? { passive: true, signal: fluidEventsAc.signal } : { passive: true };
+
   // Mouse Movements (listen on window so UI elements above canvas don't block fluid motion)
   window.addEventListener("mousemove", (e) => {
+    if (document.hidden || pausedByGame || config.PAUSED) return;
     let pointer = pointers[0];
     let posX = scaleByPixelRatio(e.clientX);
     let posY = scaleByPixelRatio(e.clientY);
@@ -1683,15 +1744,19 @@ function runSimulation(config) {
 
     // Now, always update the pointer's movement data
     updatePointerMoveData(pointer, posX, posY);
-  });
+    if (pointer.moved) {
+      wakeFluidLoop(true);
+    }
+  }, listenerOpts);
 
   window.addEventListener("mouseup", () => {
     updatePointerUpData(pointers[0]);
-  });
+  }, listenerOpts);
 
   window.addEventListener(
     "touchstart",
     (e) => {
+      if (document.hidden || pausedByGame || config.PAUSED) return;
       const touches = e.targetTouches;
       while (touches.length >= pointers.length)
         pointers.push(new pointerPrototype());
@@ -1700,13 +1765,15 @@ function runSimulation(config) {
         let posY = scaleByPixelRatio(touches[i].clientY);
         updatePointerDownData(pointers[i + 1], touches[i].identifier, posX, posY);
       }
+      wakeFluidLoop(true);
     },
-    { passive: true }
+    passiveOpts
   );
 
   window.addEventListener(
     "touchmove",
     (e) => {
+      if (document.hidden || pausedByGame || config.PAUSED) return;
       const touches = e.targetTouches;
       for (let i = 0; i < touches.length; i++) {
         let pointer = pointers[i + 1];
@@ -1715,8 +1782,9 @@ function runSimulation(config) {
         let posY = scaleByPixelRatio(touches[i].clientY);
         updatePointerMoveData(pointer, posX, posY);
       }
+      wakeFluidLoop(true);
     },
-    { passive: true }
+    passiveOpts
   );
 
   window.addEventListener("touchend", (e) => {
@@ -1726,7 +1794,7 @@ function runSimulation(config) {
       if (pointer == null) continue;
       updatePointerUpData(pointer);
     }
-  });
+  }, listenerOpts);
 
   window.addEventListener("keydown", (e) => {
     const tag = e.target && e.target.tagName;
@@ -1738,9 +1806,42 @@ function runSimulation(config) {
     ) {
       return;
     }
-    if (e.code === "KeyP") config.PAUSED = !config.PAUSED;
-    if (e.key === " ") splatStack.push(parseInt(Math.random() * 20) + 5);
-  });
+    if (e.code === "KeyP") {
+      config.PAUSED = !config.PAUSED;
+      if (config.PAUSED) stopFluidLoop();
+      else wakeFluidLoop(true);
+    }
+    if (e.key === " ") {
+      splatStack.push(parseInt(Math.random() * 14) + 5);
+      wakeFluidLoop(true);
+    }
+  }, listenerOpts);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopFluidLoop();
+    } else if (!pausedByGame && !config.PAUSED) {
+      if (performance.now() - lastActivityAt < IDLE_SLEEP_MS || splatStack.length > 0) {
+        wakeFluidLoop(false);
+      }
+    }
+  }, listenerOpts);
+
+  let fluidResizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (document.hidden || pausedByGame) return;
+    clearTimeout(fluidResizeTimer);
+    fluidResizeTimer = setTimeout(() => {
+      needsStaticRedraw = true;
+      wakeFluidLoop(false);
+    }, 120);
+  }, passiveOpts);
+
+  window.addEventListener("pagehide", () => {
+    stopFluidLoop();
+    clearTimeout(fluidResizeTimer);
+    if (fluidEventsAc) fluidEventsAc.abort();
+  }, { once: true });
 
   function updatePointerDownData(pointer, id, posX, posY) {
     pointer.id = id;

@@ -12,10 +12,30 @@
 
 <title>Solar Project Quick View</title>
 
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script>
+window.__qvfScriptPromises = window.__qvfScriptPromises || new Map();
+window.loadScriptOnce = function(src) {
+    if (window.__qvfScriptPromises.has(src)) {
+        return window.__qvfScriptPromises.get(src);
+    }
+    const p = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => {
+            window.__qvfScriptPromises.delete(src);
+            reject(new Error("Failed to load " + src));
+        };
+        document.head.appendChild(s);
+    });
+    window.__qvfScriptPromises.set(src, p);
+    return p;
+};
+window.qvfYieldMainThread = function() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+};
+</script>
 
 <style>
 
@@ -148,9 +168,7 @@ body {
 
     gap: 8px;
 
-    background: rgba(255, 255, 255, 0.84);
-
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.94);
 
     padding: 7px;
 
@@ -238,9 +256,7 @@ body {
 
 .upload-box {
 
-    background: rgba(255, 255, 255, 0.84);
-
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.94);
 
     border: 2px dashed #d5dce7;
 
@@ -547,9 +563,7 @@ body {
 
 .stat {
 
-    background: rgba(255, 255, 255, 0.84);
-
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.94);
 
     border-radius: 17px;
 
@@ -610,9 +624,7 @@ body {
 
 .card {
 
-    background: rgba(255, 255, 255, 0.84);
-
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.94);
 
     border-radius: 18px;
 
@@ -1232,9 +1244,7 @@ body {
 
 .tool-card {
 
-    background: rgba(255, 255, 255, 0.84);
-
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.94);
 
     border-radius: 20px;
 
@@ -2024,6 +2034,17 @@ body {
     pointer-events: none;
 }
 
+#introOverlay.intro-exit * {
+    animation: none !important;
+}
+
+body.qvf-page-hidden *,
+body.qvf-page-hidden *::before,
+body.qvf-page-hidden *::after {
+    animation-play-state: paused !important;
+    transition: none !important;
+}
+
 .intro-grid {
     position: absolute;
     inset: 0;
@@ -2303,9 +2324,7 @@ body {
     padding: 0 9px;
     border-radius: 999px;
     border: 1px solid rgba(23, 32, 51, 0.12);
-    background: rgba(255, 255, 255, 0.78);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.9);
     color: #475569;
     font-size: 12px;
     font-weight: 700;
@@ -2423,13 +2442,11 @@ body.prank-shake {
     top: 84px;
     left: max(16px, calc(50% - 590px + 68px));
     width: min(416px, calc(100vw - 32px));
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: rgba(255, 255, 255, 0.96);
     border: 1px solid rgba(23, 32, 51, 0.1);
     border-radius: 18px;
     padding: 12px;
-    box-shadow: 0 18px 45px rgba(23, 32, 51, 0.14);
+    box-shadow: 0 14px 36px rgba(23, 32, 51, 0.12);
     z-index: 99995;
     color: #172033;
 }
@@ -5328,149 +5345,69 @@ uploadBox.addEventListener(
    PROCESS EXCEL FILE
    ============================================================ */
 
-function processExcelFile(file)
+const XLSX_CDN_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+
+if (uploadBox) {
+    uploadBox.addEventListener("pointerenter", () => {
+        if (typeof XLSX === "undefined" && typeof window.loadScriptOnce === "function") {
+            window.loadScriptOnce(XLSX_CDN_URL).catch(() => {});
+        }
+    }, { once: true, passive: true });
+}
+
+async function processExcelFile(file)
 {
 
-    if (
-        typeof XLSX === "undefined"
-    ) {
+    try {
+        if (typeof XLSX === "undefined") {
+            document.getElementById("templateBadge").textContent = "Loading Excel engine...";
+            await window.loadScriptOnce(XLSX_CDN_URL);
+        }
 
-        showError(
-            "Excel reader library could not be loaded. " +
-            "Please check your internet connection."
+        if (typeof XLSX === "undefined") {
+            throw new Error("Excel reader library could not be loaded. Please check your internet connection.");
+        }
+
+        const buffer = await file.arrayBuffer();
+        await window.qvfYieldMainThread();
+
+        const workbook = XLSX.read(
+            buffer,
+            {
+                type: "array",
+                cellFormula: true,
+                cellHTML: false,
+                cellText: true
+            }
         );
 
-        return;
+        await window.qvfYieldMainThread();
 
+        if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            throw new Error("No worksheet found.");
+        }
+
+        const sheet = findBestWorksheet(workbook);
+        if (!sheet) {
+            throw new Error("Cannot find a usable worksheet.");
+        }
+
+        const templateType = detectTemplate(sheet);
+        document.getElementById("templateBadge").textContent = "Detected: " + templateType;
+
+        await window.qvfYieldMainThread();
+
+        const data = extractProjectData(sheet, templateType);
+        displayProjectData(data);
+        hideError();
+
+        const dashEl = document.getElementById("dashboard");
+        dashEl.style.display = "block";
+        dashEl.scrollIntoView({ behavior: "smooth" });
+    } catch (error) {
+        console.error("Excel reading error:", error);
+        showError("Cannot read Excel file: " + error.message);
     }
-
-
-    const reader =
-        new FileReader();
-
-
-    reader.onload =
-        function(e) {
-
-            try {
-
-                const workbook =
-                    XLSX.read(
-                        e.target.result,
-                        {
-                            type: "array",
-                            cellFormula: true,
-                            cellHTML: false,
-                            cellText: true
-                        }
-                    );
-
-
-                if (
-                    !workbook.SheetNames ||
-                    workbook.SheetNames.length === 0
-                ) {
-
-                    throw new Error(
-                        "No worksheet found."
-                    );
-
-                }
-
-
-                const sheet =
-                    findBestWorksheet(
-                        workbook
-                    );
-
-
-                if (!sheet) {
-
-                    throw new Error(
-                        "Cannot find a usable worksheet."
-                    );
-
-                }
-
-
-                const templateType =
-                    detectTemplate(
-                        sheet
-                    );
-
-
-                document.getElementById(
-                    "templateBadge"
-                ).textContent =
-                    "Detected: " +
-                    templateType;
-
-
-                const data =
-                    extractProjectData(
-                        sheet,
-                        templateType
-                    );
-
-
-                console.log(
-                    "FINAL EXTRACTED DATA:",
-                    data
-                );
-
-
-                displayProjectData(
-                    data
-                );
-
-
-                hideError();
-
-
-                document.getElementById(
-                    "dashboard"
-                ).style.display =
-                    "block";
-
-
-                document.getElementById(
-                    "dashboard"
-                ).scrollIntoView({
-                    behavior: "smooth"
-                });
-
-            }
-
-            catch(error) {
-
-                console.error(
-                    "Excel reading error:",
-                    error
-                );
-
-                showError(
-                    "Cannot read Excel file: " +
-                    error.message
-                );
-
-            }
-
-        };
-
-
-    reader.onerror =
-        function() {
-
-            showError(
-                "The browser could not read this file."
-            );
-
-        };
-
-
-    reader.readAsArrayBuffer(
-        file
-    );
 
 }
 
@@ -8505,11 +8442,19 @@ const tnbPdfUploadBox =
     document.getElementById("tnbPdfUploadBox");
 
 
+const PDFJS_CDN_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_WORKER_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+if (tnbPdfUploadBox) {
+    tnbPdfUploadBox.addEventListener("pointerenter", () => {
+        if (typeof pdfjsLib === "undefined" && typeof window.loadScriptOnce === "function") {
+            window.loadScriptOnce(PDFJS_CDN_URL).catch(() => {});
+        }
+    }, { once: true, passive: true });
+}
+
 if (typeof pdfjsLib !== "undefined") {
-
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
 }
 
 
@@ -8663,15 +8608,22 @@ async function processTnbPdf(file)
 
     showTnbPdfStatus("Reading TNB bill PDF...", "");
 
+    let pdf = null;
     try {
+        if (typeof pdfjsLib === "undefined") {
+            showTnbPdfStatus("Loading PDF reader...", "");
+            await window.loadScriptOnce(PDFJS_CDN_URL);
+        }
         if (typeof pdfjsLib === "undefined") {
             throw new Error(
                 "PDF reader library could not be loaded. Please check your internet connection."
             );
         }
+        pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
 
         const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        await window.qvfYieldMainThread();
+        pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
 
         if (!pdf.numPages) {
             throw new Error("The uploaded file does not contain any PDF pages.");
@@ -8699,6 +8651,7 @@ async function processTnbPdf(file)
                 normalizeWhitespace: false,
                 disableCombineTextItems: false
             });
+            if (typeof page.cleanup === "function") page.cleanup();
 
             const items = buildPdfTextItems(textContent.items);
             const lines = buildPdfLines(items);
@@ -8706,15 +8659,13 @@ async function processTnbPdf(file)
             detectedLineCount = lines.length;
             lastPageText = lines.map(line => line.text).join(" ");
 
-            console.log("TNB PDF page " + pageNumber + " raw text items:", items);
-            console.log("TNB PDF page " + pageNumber + " visual lines:", lines);
-
             address = extractAddressBelowAlamatPremis(items, lines);
 
             if (address) {
                 foundPage = pageNumber;
                 break;
             }
+            await window.qvfYieldMainThread();
         }
 
         if (!address) {
@@ -8751,6 +8702,12 @@ async function processTnbPdf(file)
             "Cannot read TNB Bill PDF: " + error.message,
             "pdf-error"
         );
+    } finally {
+        if (pdf) {
+            try { if (typeof pdf.cleanup === "function") await pdf.cleanup(); } catch (_) {}
+            try { if (typeof pdf.destroy === "function") await pdf.destroy(); } catch (_) {}
+            pdf = null;
+        }
     }
 }
 
@@ -9752,9 +9709,8 @@ convertUnit();
 
 </script>
 
-<script src="./webgl-fluid.js?v=20261222h"></script>
-<script src="./kitchen-3d.js?v=20261223m"></script>
-<script src="./screen-prank.js?v=20261223h"></script>
+<script src="./webgl-fluid.js?v=20261229a"></script>
+<script src="./screen-prank.js?v=20261229a"></script>
 
 <script>
 (function () {

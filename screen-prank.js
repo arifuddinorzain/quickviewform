@@ -108,6 +108,7 @@
     heartbeatTimer: null,
     presenceTimer: null,
     fallbackTimer: null,
+    rafId: null,
     particles: [],
     drips: [],
     flashes: [],
@@ -219,7 +220,7 @@
   }
 
   function resizeOverlay() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = window.innerWidth;
     const h = window.innerHeight;
     if (overlayCanvas.width !== Math.floor(w * dpr) || overlayCanvas.height !== Math.floor(h * dpr)) {
@@ -250,7 +251,7 @@
     if (!padCanvas || !padCtx) return;
     const rect = padCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const w = Math.round(rect.width);
     const h = Math.round(rect.height);
     if (padCanvas.width !== Math.floor(w * dpr) || padCanvas.height !== Math.floor(h * dpr)) {
@@ -269,10 +270,14 @@
     }
   }
 
+  let resizeDebounceTimer = null;
   window.addEventListener("resize", () => {
-    resizeOverlay();
-    resizePad();
-  });
+    clearTimeout(resizeDebounceTimer);
+    resizeDebounceTimer = setTimeout(() => {
+      resizeOverlay();
+      resizePad();
+    }, 120);
+  }, { passive: true });
   resizeOverlay();
 
   // Procedural Web Audio SFX (zero external files)
@@ -3049,7 +3054,24 @@
   // =========================================================
   // CHAOTIC KITCHEN MINI-GAME (3D Models, Knife Physics, Cut Pieces & Toss Across Screens)
   // =========================================================
+  const THREE_CDN_URL = "https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js";
+  const KITCHEN_3D_URL = "./kitchen-3d.js?v=20261229a";
+  const MQTT_CDN_URL = "https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js";
+
+  function loadExtScript(src) {
+    if (typeof window.loadScriptOnce === "function") return window.loadScriptOnce(src);
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error("Failed to load " + src));
+      document.head.appendChild(s);
+    });
+  }
+
   let kitchen3D = null;
+  let kitchen3DLoading = null;
   function ensureKitchen3D() {
     if (kitchen3D && kitchen3D.initialized) return kitchen3D;
     if (kitchen3dCanvas && typeof window.QVFKitchen3D === "function" && typeof THREE !== "undefined") {
@@ -3061,10 +3083,44 @@
     return kitchen3D;
   }
 
+  function ensureKitchen3DAsync() {
+    const existing = ensureKitchen3D();
+    if (existing) return Promise.resolve(existing);
+    if (kitchen3DLoading) return kitchen3DLoading;
+    kitchen3DLoading = (typeof THREE !== "undefined" ? Promise.resolve() : loadExtScript(THREE_CDN_URL))
+      .then(() => (typeof window.QVFKitchen3D === "function" ? Promise.resolve() : loadExtScript(KITCHEN_3D_URL)))
+      .then(() => {
+        const eng = ensureKitchen3D();
+        if (eng && state.kitchen.active) {
+          eng.setActive(true);
+          if (typeof window.setFluidPausedForGame === "function") window.setFluidPausedForGame(true);
+          startAnimLoop();
+        }
+        return eng;
+      })
+      .catch(() => null)
+      .finally(() => {
+        kitchen3DLoading = null;
+      });
+    return kitchen3DLoading;
+  }
+
   function setKitchen3DActive(flag) {
     document.body.classList.toggle("prank-kitchen-active", !!flag);
-    const engine = flag ? ensureKitchen3D() : kitchen3D;
-    if (engine) engine.setActive(!!flag);
+    if (typeof window.setFluidPausedForGame === "function") {
+      window.setFluidPausedForGame(!!(flag && kitchen3D && kitchen3D.initialized));
+    }
+    if (flag) {
+      const engine = ensureKitchen3D();
+      if (engine) {
+        engine.setActive(true);
+        if (typeof window.setFluidPausedForGame === "function") window.setFluidPausedForGame(true);
+      } else {
+        ensureKitchen3DAsync();
+      }
+    } else if (kitchen3D) {
+      kitchen3D.setActive(false);
+    }
   }
 
   window.addEventListener("resize", () => {
@@ -5126,11 +5182,64 @@
     overlayCtx.drawImage(decalCanvas, 0, 0, w, h);
   }
 
+  function hasActiveAnimations() {
+    const archeryBusy =
+      state.archery.active ||
+      state.archery.arrows.length > 0 ||
+      state.archery.stuckArrows.length > 0 ||
+      state.archery.popups.length > 0 ||
+      !!state.archery.banner;
+
+    const catcherBusy = state.catcher.active || !!state.catcher.ball;
+    const kitchenIdle3D = state.kitchen.active && (
+      kitchen3D && kitchen3D.initialized && kitchen3D.active
+        ? (typeof kitchen3D.isIdle === "function" ? kitchen3D.isIdle(state.kitchen.items) : false)
+        : state.kitchen.items.every((it) => !it.plating && !it.held && !it.thrownByMe && !it.fromFriend && Math.abs(it.vxNorm || 0) < 0.0005 && Math.abs(it.vyNorm || 0) < 0.0005)
+    );
+    const kitchenBusy = state.kitchen.active && (
+      !kitchenIdle3D ||
+      state.kitchen.knifeTrail.length > 0 ||
+      state.kitchen.slashLines.length > 0 ||
+      !!state.kitchen.serveBanner ||
+      state.kitchen.heldId !== null
+    );
+    const gravityBusy = state.gravity.active && state.gravity.settling;
+    const stickerBusy = state.sticker.chops.length > 0;
+    return !!(
+      state.particles.length ||
+      state.drips.length ||
+      state.flashes.length ||
+      state.stickmen.length ||
+      archeryBusy ||
+      catcherBusy ||
+      kitchenBusy ||
+      gravityBusy ||
+      stickerBusy
+    );
+  }
+
+  function stopAnimLoop() {
+    if (state.rafId !== null) {
+      cancelAnimationFrame(state.rafId);
+      state.rafId = null;
+    }
+    state.animating = false;
+  }
+
   function startAnimLoop() {
+    if (document.hidden) return;
+    if (kitchen3D && kitchen3D.initialized && kitchen3D.active && typeof kitchen3D.wakeRender === "function") {
+      kitchen3D.wakeRender(10);
+    }
     if (state.animating) return;
     state.animating = true;
 
     function tick() {
+      state.rafId = null;
+      if (document.hidden) {
+        state.animating = false;
+        return;
+      }
       const w = window.innerWidth;
       const h = window.innerHeight;
       overlayCtx.clearRect(0, 0, w, h);
@@ -5340,26 +5449,15 @@
       // Sticker Chop animation
       updateAndDrawStickerChops(overlayCtx);
 
-      const archeryBusy =
-        state.archery.active ||
-        state.archery.arrows.length > 0 ||
-        state.archery.stuckArrows.length > 0 ||
-        state.archery.popups.length > 0 ||
-        !!state.archery.banner;
-
-      const catcherBusy = state.catcher.active || !!state.catcher.ball;
-      const kitchenBusy = state.kitchen.active || state.kitchen.items.length > 0;
-      const gravityBusy = state.gravity.active && state.gravity.settling;
-      const stickerBusy = state.sticker.chops.length > 0;
-
-      if (state.particles.length || state.drips.length || state.flashes.length || state.stickmen.length || archeryBusy || catcherBusy || kitchenBusy || gravityBusy || stickerBusy) {
-        requestAnimationFrame(tick);
+      if (hasActiveAnimations()) {
+        state.rafId = requestAnimationFrame(tick);
       } else {
         state.animating = false;
+        state.rafId = null;
       }
     }
 
-    requestAnimationFrame(tick);
+    state.rafId = requestAnimationFrame(tick);
   }
 
   // Render preview on mini-controller pad
@@ -5420,6 +5518,7 @@
     return `qvf/screen-prank/v1/${code}`;
   }
 
+  let lastLobbySignature = "__init__";
   function renderLobbyList() {
     const entries = [];
     state.onlineUsers.forEach((info) => {
@@ -5430,11 +5529,15 @@
     entries.sort((a, b) => a.homeCode.localeCompare(b.homeCode));
 
     if (lobbyCountEl) {
-      lobbyCountEl.textContent = String(entries.length);
+      const cntStr = String(entries.length);
+      if (lobbyCountEl.textContent !== cntStr) lobbyCountEl.textContent = cntStr;
       lobbyCountEl.hidden = entries.length === 0;
     }
 
-    if (!lobbyList) return;
+    if (!lobbyList || (lobbyPanel && lobbyPanel.hidden)) return;
+    const sig = state.targetCode + "|" + entries.map((u) => `${u.homeCode}:${u.targetCode ? 1 : 0}`).join(",");
+    if (sig === lastLobbySignature) return;
+    lastLobbySignature = sig;
     lobbyList.innerHTML = "";
 
     if (entries.length === 0) {
@@ -5887,6 +5990,7 @@
     state.connecting = false;
     state.peers.clear();
     state.onlineUsers.clear();
+    lastLobbySignature = "__init__";
     renderLobbyList();
     updateStatusUI();
   }
@@ -5948,6 +6052,66 @@
     });
   }
 
+  function startBgTimers() {
+    if (state.heartbeatTimer || state.presenceTimer || document.hidden) return;
+    state.heartbeatTimer = setInterval(() => {
+      if (document.hidden || !state.connected) return;
+      publishLobby({ t: "lobby_ping" });
+      if (state.targetCode) {
+        publishMessage({ t: "hello" }, state.targetCode);
+      }
+    }, 15000);
+
+    state.presenceTimer = setInterval(() => {
+      if (document.hidden) return;
+      const cutoff = Date.now() - 28000;
+      let changed = false;
+      state.peers.forEach((info, id) => {
+        if (info.ts < cutoff) {
+          state.peers.delete(id);
+          changed = true;
+        }
+      });
+      let lobbyChanged = false;
+      state.onlineUsers.forEach((info, codeKey) => {
+        if (info.ts < cutoff) {
+          state.onlineUsers.delete(codeKey);
+          lobbyChanged = true;
+        }
+      });
+      if (changed) updateStatusUI();
+      if (lobbyChanged) renderLobbyList();
+    }, 12000);
+  }
+
+  function stopBgTimers() {
+    clearInterval(state.heartbeatTimer);
+    clearInterval(state.presenceTimer);
+    state.heartbeatTimer = null;
+    state.presenceTimer = null;
+  }
+
+  let mqttLoadStarted = false;
+  function ensureMqttLoadedAndConnect() {
+    if (typeof window.mqtt !== "undefined") {
+      if (!state.mqttClient) connectMqttBroker(0);
+      return Promise.resolve();
+    }
+    if (mqttLoadStarted) return Promise.resolve();
+    mqttLoadStarted = true;
+    return loadExtScript(MQTT_CDN_URL)
+      .then(() => {
+        if (state.homeCode && !state.mqttClient && !document.hidden) {
+          connectMqttBroker(0);
+        }
+      })
+      .catch(() => {
+        state.connecting = false;
+        state.connected = true;
+        updateStatusUI();
+      });
+  }
+
   function startSession(newHomeCode) {
     const code = normalizeRoomCode(newHomeCode);
     if (code.length !== 4) return;
@@ -5974,36 +6138,17 @@
       } catch (_) { }
     }
 
-    state.heartbeatTimer = setInterval(() => {
-      if (state.connected) {
-        publishLobby({ t: "lobby_ping" });
-        if (state.targetCode) {
-          publishMessage({ t: "hello" }, state.targetCode);
-        }
-      }
-    }, 7000);
+    startBgTimers();
 
-    state.presenceTimer = setInterval(() => {
-      const cutoff = Date.now() - 18000;
-      let changed = false;
-      state.peers.forEach((info, id) => {
-        if (info.ts < cutoff) {
-          state.peers.delete(id);
-          changed = true;
-        }
-      });
-      let lobbyChanged = false;
-      state.onlineUsers.forEach((info, codeKey) => {
-        if (info.ts < cutoff) {
-          state.onlineUsers.delete(codeKey);
-          lobbyChanged = true;
-        }
-      });
-      if (changed) updateStatusUI();
-      if (lobbyChanged) renderLobbyList();
-    }, 5000);
-
-    connectMqttBroker(0);
+    if (typeof window.mqtt !== "undefined") {
+      connectMqttBroker(0);
+    } else if (state.targetCode || !panel.hidden) {
+      ensureMqttLoadedAndConnect();
+    } else if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(() => ensureMqttLoadedAndConnect(), { timeout: 2200 });
+    } else {
+      setTimeout(() => ensureMqttLoadedAndConnect(), 1500);
+    }
     publishLobby({ t: "lobby_query" });
     publishLobby({ t: "lobby_ping" });
   }
@@ -6429,6 +6574,7 @@
     const opening = panel.hidden;
     panel.hidden = !opening;
     if (opening) {
+      ensureMqttLoadedAndConnect();
       clampPanelPosition();
       setTimeout(resizePad, 0);
       if (state.connected) publishLobby({ t: "lobby_query" });
@@ -7145,6 +7291,38 @@
     });
   }
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      document.body.classList.add("qvf-page-hidden");
+      stopAnimLoop();
+      stopBgTimers();
+    } else {
+      document.body.classList.remove("qvf-page-hidden");
+      startBgTimers();
+      if (state.homeCode && !state.mqttClient && typeof window.mqtt !== "undefined") {
+        connectMqttBroker(0);
+      }
+      if (state.connected) publishLobby({ t: "lobby_ping" });
+      if (state.kitchen.active || hasActiveAnimations()) {
+        startAnimLoop();
+      }
+    }
+  });
+
+  function cleanupPrankModule() {
+    stopAnimLoop();
+    stopBgTimers();
+    if (kitchen3D && typeof kitchen3D.destroy === "function") {
+      kitchen3D.destroy();
+    }
+    if (state.connected) {
+      publishLobby({ t: "lobby_bye" });
+      if (state.targetCode) publishMessage({ t: "bye" }, state.targetCode);
+    }
+    disconnectSocket();
+  }
+
+  window.addEventListener("pagehide", cleanupPrankModule, { once: true });
   window.addEventListener("beforeunload", () => {
     if (state.connected) {
       publishLobby({ t: "lobby_bye" });
